@@ -20,6 +20,7 @@ import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
+import android.app.ProgressDialog;
 import android.app.SearchManager;
 import android.appwidget.AppWidgetManager;
 import android.content.ContentUris;
@@ -29,6 +30,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Paint;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.preference.PreferenceManager;
 import android.text.Spannable;
 import android.text.SpannableString;
@@ -53,6 +56,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import net.micode.notes.R;
+import net.micode.notes.ai.AiActionType;
+import net.micode.notes.ai.AiNoteService;
+import net.micode.notes.ai.LlmConfig;
+import net.micode.notes.ai.LlmConfigStore;
 import net.micode.notes.data.Notes;
 import net.micode.notes.data.Notes.TextNote;
 import net.micode.notes.model.WorkingNote;
@@ -67,7 +74,10 @@ import net.micode.notes.widget.NoteWidgetProvider_4x;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -522,7 +532,7 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         if (id == R.id.btn_set_bg_color) {
             mNoteBgColorSelector.setVisibility(View.VISIBLE);
             findViewById(sBgSelectorSelectionMap.get(mWorkingNote.getBgColorId())).setVisibility(
-                    -                    View.VISIBLE);
+                    View.VISIBLE);
         } else if (sBgSelectorBtnsMap.containsKey(id)) {
             findViewById(sBgSelectorSelectionMap.get(mWorkingNote.getBgColorId())).setVisibility(
                     View.GONE);
@@ -654,8 +664,171 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             setReminder();
         } else if (id == R.id.menu_delete_remind) {
             mWorkingNote.setAlertDate(0, false);
+        } else if (id == R.id.menu_ai_assistant) {
+            showAiAssistantMenu();
         }
         return true;
+    }
+
+    /**
+     * 弹出 AI 智能便签助手操作菜单（一键摘要、文本润色、提取待办、推荐标签）。
+     */
+    private void showAiAssistantMenu() {
+        final LlmConfig config = LlmConfigStore.load(this);
+        if (!config.isConfigured()) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.menu_ai_assistant)
+                    .setMessage("尚未配置大模型 API Key，是否前往设置页填写？")
+                    .setPositiveButton("去设置", new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface dialog, int which) {
+                            startActivity(new Intent(NoteEditActivity.this,
+                                    NotesPreferenceActivity.class));
+                        }
+                    })
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show();
+            return;
+        }
+
+        getWorkingText();
+        final String content = mWorkingNote.getContent();
+        if (TextUtils.isEmpty(content == null ? "" : content.trim())) {
+            Toast.makeText(this, "请先输入便签内容后再使用 AI 助手", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final AiActionType[] actions = AiActionType.values();
+        String[] labels = new String[actions.length];
+        for (int i = 0; i < actions.length; i++) {
+            labels[i] = actions[i].getDisplayName();
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.menu_ai_assistant)
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        runAiAction(config, actions[which], content);
+                    }
+                })
+                .show();
+    }
+
+    private void runAiAction(final LlmConfig config, final AiActionType action,
+            final String content) {
+        final ProgressDialog progress = ProgressDialog.show(
+                this,
+                action.getDisplayName(),
+                "正在调用大模型分析中，请稍候...",
+                true,
+                false);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+        executor.execute(new Runnable() {
+            public void run() {
+                try {
+                    final AiNoteService.AiResult result =
+                            new AiNoteService().execute(config, action, content);
+                    mainHandler.post(new Runnable() {
+                        public void run() {
+                            if (progress.isShowing()) {
+                                progress.dismiss();
+                            }
+                            if (!isFinishing()) {
+                                showAiResultDialog(result);
+                            }
+                        }
+                    });
+                } catch (final Exception e) {
+                    mainHandler.post(new Runnable() {
+                        public void run() {
+                            if (progress.isShowing()) {
+                                progress.dismiss();
+                            }
+                            if (!isFinishing()) {
+                                new AlertDialog.Builder(NoteEditActivity.this)
+                                        .setTitle("AI 请求失败")
+                                        .setMessage(e.getMessage())
+                                        .setPositiveButton(android.R.string.ok, null)
+                                        .show();
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        executor.shutdown();
+    }
+
+    private void showAiResultDialog(final AiNoteService.AiResult result) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(result.getAction().getDisplayName() + "结果")
+                .setMessage(result.getRawText())
+                .setNegativeButton(android.R.string.cancel, null);
+
+        if (result.getAction() == AiActionType.EXTRACT_TODO && !result.getTodoItems().isEmpty()) {
+            builder.setPositiveButton("转为清单项", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    applyTodoItems(result.getTodoItems());
+                }
+            });
+        } else if (result.getAction() == AiActionType.SUGGEST_TAGS && !result.getTags().isEmpty()) {
+            builder.setPositiveButton("应用标签", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    applyTextUpdate(joinTags(result.getTags()), true);
+                }
+            });
+        } else {
+            builder.setPositiveButton("追加到末尾", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    applyTextUpdate(result.getRawText(), true);
+                }
+            });
+            builder.setNeutralButton("替换正文", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    applyTextUpdate(result.getRawText(), false);
+                }
+            });
+        }
+        builder.show();
+    }
+
+    private void applyTextUpdate(String text, boolean append) {
+        getWorkingText();
+        String base = mWorkingNote.getContent() == null ? "" : mWorkingNote.getContent();
+        String updated = append
+                ? (base.trim().isEmpty() ? text : base.trim() + "\n\n" + text)
+                : text;
+        mWorkingNote.setWorkingText(updated);
+        if (mWorkingNote.getCheckListMode() == TextNote.MODE_CHECK_LIST) {
+            switchToListMode(updated);
+        } else {
+            mNoteEditor.setText(updated);
+            mNoteEditor.setSelection(mNoteEditor.getText().length());
+        }
+        saveNote();
+    }
+
+    private void applyTodoItems(List<String> items) {
+        StringBuilder sb = new StringBuilder();
+        for (String item : items) {
+            sb.append(TAG_UNCHECKED).append(" ").append(item).append("\n");
+        }
+        String merged = sb.toString().trim();
+        mWorkingNote.setWorkingText(merged);
+        mWorkingNote.setCheckListMode(TextNote.MODE_CHECK_LIST);
+        switchToListMode(merged);
+        saveNote();
+    }
+
+    private String joinTags(List<String> tags) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < tags.size(); i++) {
+            if (i > 0) {
+                sb.append(' ');
+            }
+            sb.append(tags.get(i));
+        }
+        return sb.toString();
     }
 
     /**
@@ -748,13 +921,23 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         if (mWorkingNote.getNoteId() > 0) {
             Intent intent = new Intent(this, AlarmReceiver.class);
             intent.setData(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, mWorkingNote.getNoteId()));
-            PendingIntent pendingIntent = PendingIntent.getBroadcast(this, 0, intent, 0);
+            PendingIntent pendingIntent = PendingIntent.getBroadcast(
+                    this,
+                    0,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             AlarmManager alarmManager = ((AlarmManager) getSystemService(ALARM_SERVICE));
             showAlertHeader();
-            if(!set) {
-                alarmManager.cancel(pendingIntent);
-            } else {
-                alarmManager.set(AlarmManager.RTC_WAKEUP, date, pendingIntent);
+            if (alarmManager != null) {
+                try {
+                    if (!set) {
+                        alarmManager.cancel(pendingIntent);
+                    } else {
+                        alarmManager.set(AlarmManager.RTC_WAKEUP, date, pendingIntent);
+                    }
+                } catch (SecurityException e) {
+                    Log.w(TAG, "Alarm scheduling permission denied", e);
+                }
             }
         } else {
             /**

@@ -265,11 +265,6 @@ public class BackupUtils {
          * @return 导出结果状态码
          */
         public int exportToText() {
-            if (!externalStorageAvailable()) {
-                Log.d(TAG, "Media was not mounted");
-                return STATE_SD_CARD_UNMOUONTED;
-            }
-
             PrintStream ps = getExportToTextPrintStream();
             if (ps == null) {
                 Log.e(TAG, "get print stream error");
@@ -341,16 +336,16 @@ public class BackupUtils {
                 return null;
             }
             mFileName = file.getName();
-            mFileDirectory = mContext.getString(R.string.file_path);
+            mFileDirectory = file.getParent();
             PrintStream ps = null;
             try {
                 FileOutputStream fos = new FileOutputStream(file);
                 ps = new PrintStream(fos);
             } catch (FileNotFoundException e) {
-                e.printStackTrace();
+                Log.e(TAG, "Open export file failed", e);
                 return null;
             } catch (NullPointerException e) {
-                e.printStackTrace();
+                Log.e(TAG, "Export file reference is null", e);
                 return null;
             }
             return ps;
@@ -358,36 +353,40 @@ public class BackupUtils {
     }
 
     /**
-     * 在外部存储中生成按日期命名的导出文本文件（若目录或文件不存在则尝试创建）。
+     * 在应用专属外部存储目录（兼容 Android 10+ 分区存储，若不可用则回退至内部存储）中生成按日期命名的导出文件。
      *
-     * @param context           Android 上下文
-     * @param filePathResId     相对路径字符串资源 ID
+     * @param context             Android 上下文
+     * @param filePathResId       相对路径字符串资源 ID
      * @param fileNameFormatResId 文件名格式资源 ID
      * @return 创建成功返回 {@link File}，异常时返回 {@code null}
      */
     private static File generateFileMountedOnSDcard(Context context, int filePathResId, int fileNameFormatResId) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(Environment.getExternalStorageDirectory());
-        sb.append(context.getString(filePathResId));
-        File filedir = new File(sb.toString());
-        sb.append(context.getString(
+        File baseDir = externalStorageAvailable() ? context.getExternalFilesDir("MiNotesBackup") : null;
+        if (baseDir == null) {
+            baseDir = new File(context.getFilesDir(), "MiNotesBackup");
+        }
+        String fileName = context.getString(
                 fileNameFormatResId,
                 DateFormat.format(context.getString(R.string.format_date_ymd),
-                        System.currentTimeMillis())));
-        File file = new File(sb.toString());
+                        System.currentTimeMillis()));
+        // 剥离可能存在的前导斜杠，拼接安全的文件名
+        fileName = new File(fileName).getName();
+        File file = new File(baseDir, fileName);
 
         try {
-            if (!filedir.exists()) {
-                filedir.mkdir();
+            if (!baseDir.exists() && !baseDir.mkdirs()) {
+                Log.e(TAG, "Create backup directory failed: " + baseDir.getAbsolutePath());
+                return null;
             }
-            if (!file.exists()) {
-                file.createNewFile();
+            if (!file.exists() && !file.createNewFile()) {
+                Log.e(TAG, "Create backup file failed: " + file.getAbsolutePath());
+                return null;
             }
             return file;
         } catch (SecurityException e) {
-            e.printStackTrace();
+            Log.e(TAG, "SecurityException creating backup file", e);
         } catch (IOException e) {
-            e.printStackTrace();
+            Log.e(TAG, "IOException creating backup file", e);
         }
 
         return null;

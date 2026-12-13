@@ -23,6 +23,7 @@ import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.util.Log;
 
 import net.micode.notes.data.Notes;
 import net.micode.notes.data.Notes.NoteColumns;
@@ -35,6 +36,8 @@ import net.micode.notes.data.Notes.NoteColumns;
  * 并逐一通过 {@link AlarmManager} 重新注册到系统闹钟服务中。
  */
 public class AlarmInitReceiver extends BroadcastReceiver {
+    /** 日志标签 */
+    private static final String TAG = "AlarmInitReceiver";
 
     /** 查询未过期提醒记录的列投影 */
     private static final String [] PROJECTION = new String [] {
@@ -69,10 +72,17 @@ public class AlarmInitReceiver extends BroadcastReceiver {
                     long alertDate = c.getLong(COLUMN_ALERTED_DATE);
                     Intent sender = new Intent(context, AlarmReceiver.class);
                     sender.setData(ContentUris.withAppendedId(Notes.CONTENT_NOTE_URI, c.getLong(COLUMN_ID)));
-                    PendingIntent pendingIntent = PendingIntent.getBroadcast(context, 0, sender, 0);
+                    PendingIntent pendingIntent = PendingIntent.getBroadcast(context, 0, sender,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                     AlarmManager alermManager = (AlarmManager) context
                             .getSystemService(Context.ALARM_SERVICE);
-                    alermManager.set(AlarmManager.RTC_WAKEUP, alertDate, pendingIntent);
+                    if (alermManager != null) {
+                        try {
+                            alermManager.set(AlarmManager.RTC_WAKEUP, alertDate, pendingIntent);
+                        } catch (SecurityException e) {
+                            Log.w(TAG, "Failed to reschedule alarm due to missing permission", e);
+                        }
+                    }
                 } while (c.moveToNext());
             }
             c.close();

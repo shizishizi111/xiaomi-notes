@@ -123,4 +123,10 @@
         <item quantity="other"><xliff:g id="NUMBER">%1$s</xliff:g> 条符合“<xliff:g id="SEARCH">%2$s</xliff:g>”的搜索结果</item>
     </plurals>
 
+    <!-- AI 智能助手 -->
+    <string name="menu_ai_assistant">AI 智能助手</string>
+    <string name="preferences_ai_category">AI 大模型助手</string>
+    <string name="preferences_ai_config_title">AI 大模型接口设置</string>
+    <string name="preferences_ai_config_summary">配置 Base URL、API Key 与模型名称</string>
+
 </resources>

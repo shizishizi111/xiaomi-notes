@@ -132,4 +132,10 @@
         <item quantity="other"><xliff:g id="number" example="15">%1$s</xliff:g> results for \"<xliff:g id="search" example="???">%2$s</xliff:g>\"</item>
     </plurals>
 
+    <!-- AI Assistant -->
+    <string name="menu_ai_assistant">AI Assistant</string>
+    <string name="preferences_ai_category">AI Assistant (LLM)</string>
+    <string name="preferences_ai_config_title">LLM API Settings</string>
+    <string name="preferences_ai_config_summary">Configure Base URL, API Key and Model</string>
+
 </resources>

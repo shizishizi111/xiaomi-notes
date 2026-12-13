@@ -27,4 +27,13 @@
             android:title="@string/preferences_bg_random_appear_title"
             android:defaultValue="false" />
     </PreferenceCategory>
+
+    <PreferenceCategory
+        android:key="pref_ai_category"
+        android:title="@string/preferences_ai_category">
+        <Preference
+            android:key="pref_ai_config"
+            android:title="@string/preferences_ai_config_title"
+            android:summary="@string/preferences_ai_config_summary" />
+    </PreferenceCategory>
 </PreferenceScreen>
