@@ -40,17 +40,33 @@ import net.micode.notes.tool.DataUtils;
 import java.io.IOException;
 
 
+/**
+ * 便签定时提醒弹窗界面（UI 层 Activity）。
+ * <p>
+ * 当闹钟广播到达时由 {@link AlarmReceiver} 唤醒显示，支持锁屏界面唤醒点亮屏幕、
+ * 循环播放系统默认闹钟铃声，并弹窗展示便签内容预览，供用户选择“确认关闭”或“进入便签编辑”。
+ */
 public class AlarmAlertActivity extends Activity implements OnClickListener, OnDismissListener {
+    /** 触发提醒的目标便签主键 ID */
     private long mNoteId;
+    /** 截断后的便签摘要文本 */
     private String mSnippet;
+    /** 弹窗预览文本最大长度 */
     private static final int SNIPPET_PREW_MAX_LEN = 60;
+    /** 闹钟提示音播放器 */
     MediaPlayer mPlayer;
 
+    /**
+     * Activity 初始化：配置锁屏点亮窗口标志、解析便签摘要并弹出提醒对话框同时播放提示音。
+     *
+     * @param savedInstanceState 状态恢复包
+     */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
 
+        /* 配置允许在锁屏界面显示；若当前息屏则点亮并保持屏幕唤醒 */
         final Window win = getWindow();
         win.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
 
@@ -64,6 +80,7 @@ public class AlarmAlertActivity extends Activity implements OnClickListener, OnD
         Intent intent = getIntent();
 
         try {
+            // 从 Intent URI 末尾提取便签 ID 并查询摘要
             mNoteId = Long.valueOf(intent.getData().getPathSegments().get(1));
             mSnippet = DataUtils.getSnippetById(this.getContentResolver(), mNoteId);
             mSnippet = mSnippet.length() > SNIPPET_PREW_MAX_LEN ? mSnippet.substring(0,
@@ -75,6 +92,7 @@ public class AlarmAlertActivity extends Activity implements OnClickListener, OnD
         }
 
         mPlayer = new MediaPlayer();
+        // 仅当便签尚未进入回收站时弹出提醒并响铃
         if (DataUtils.visibleInNoteDatabase(getContentResolver(), mNoteId, Notes.TYPE_NOTE)) {
             showActionDialog();
             playAlarmSound();
@@ -83,11 +101,19 @@ public class AlarmAlertActivity extends Activity implements OnClickListener, OnD
         }
     }
 
+    /**
+     * 判断当前设备屏幕是否处于点亮状态。
+     *
+     * @return {@code true} 表示屏幕已亮起
+     */
     private boolean isScreenOn() {
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         return pm.isScreenOn();
     }
 
+    /**
+     * 加载系统默认闹钟铃声并循环播放，同时遵循系统静音模式对闹钟流的影响设置。
+     */
     private void playAlarmSound() {
         Uri url = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM);
 
@@ -105,20 +131,19 @@ public class AlarmAlertActivity extends Activity implements OnClickListener, OnD
             mPlayer.setLooping(true);
             mPlayer.start();
         } catch (IllegalArgumentException e) {
-            // TODO Auto-generated catch block
             e.printStackTrace();
         } catch (SecurityException e) {
-            // TODO Auto-generated catch block
             e.printStackTrace();
         } catch (IllegalStateException e) {
-            // TODO Auto-generated catch block
             e.printStackTrace();
         } catch (IOException e) {
-            // TODO Auto-generated catch block
             e.printStackTrace();
         }
     }
 
+    /**
+     * 构建并展示提醒弹窗；亮屏状态下额外提供“进入查看”按钮。
+     */
     private void showActionDialog() {
         AlertDialog.Builder dialog = new AlertDialog.Builder(this);
         dialog.setTitle(R.string.app_name);
@@ -130,6 +155,12 @@ public class AlarmAlertActivity extends Activity implements OnClickListener, OnD
         dialog.show().setOnDismissListener(this);
     }
 
+    /**
+     * 弹窗按钮点击回调：点击“进入”则跳转至 {@link NoteEditActivity} 查看对应便签。
+     *
+     * @param dialog 对话框实例
+     * @param which  按钮标识
+     */
     public void onClick(DialogInterface dialog, int which) {
         switch (which) {
             case DialogInterface.BUTTON_NEGATIVE:
@@ -143,11 +174,19 @@ public class AlarmAlertActivity extends Activity implements OnClickListener, OnD
         }
     }
 
+    /**
+     * 弹窗关闭回调：停止铃声播放并销毁当前 Activity。
+     *
+     * @param dialog 对话框实例
+     */
     public void onDismiss(DialogInterface dialog) {
         stopAlarmSound();
         finish();
     }
 
+    /**
+     * 停止并释放 {@link MediaPlayer} 音频资源。
+     */
     private void stopAlarmSound() {
         if (mPlayer != null) {
             mPlayer.stop();

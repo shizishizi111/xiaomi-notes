@@ -78,63 +78,112 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.HashSet;
 
+/**
+ * 便签主页列表界面（UI 层主入口 Activity）。
+ * <p>
+ * 负责展示根目录便签与文件夹、子文件夹及通话记录文件夹内容，提供以下核心能力：
+ * <ul>
+ *     <li>通过 {@link BackgroundQueryHandler} 异步加载数据库游标并绑定至 {@link NotesListAdapter}；</li>
+ *     <li>长按便签进入多选 {@link ActionMode}（支持全选、批量删除、批量移动文件夹）；</li>
+ *     <li>长按文件夹弹出上下文菜单（打开、删除、重命名）；</li>
+ *     <li>新建便签、新建文件夹、导出纯文本备份、触发云同步、搜索及跳转系统设置。</li>
+ * </ul>
+ */
 public class NotesListActivity extends Activity implements OnClickListener, OnItemLongClickListener {
+    /** 异步查询令牌：主列表/子文件夹内容 */
     private static final int FOLDER_NOTE_LIST_QUERY_TOKEN = 0;
 
+    /** 异步查询令牌：移动目标文件夹清单 */
     private static final int FOLDER_LIST_QUERY_TOKEN      = 1;
 
+    /** 文件夹上下文菜单项：删除 */
     private static final int MENU_FOLDER_DELETE = 0;
 
+    /** 文件夹上下文菜单项：查看 */
     private static final int MENU_FOLDER_VIEW = 1;
 
+    /** 文件夹上下文菜单项：重命名 */
     private static final int MENU_FOLDER_CHANGE_NAME = 2;
 
+    /** 偏好键：是否已向首次使用用户插入欢迎引导便签 */
     private static final String PREFERENCE_ADD_INTRODUCTION = "net.micode.notes.introduction";
 
+    /**
+     * 当前列表所处的层级视图状态枚举。
+     */
     private enum ListEditState {
-        NOTE_LIST, SUB_FOLDER, CALL_RECORD_FOLDER
+        /** 根目录便签与文件夹视图 */
+        NOTE_LIST,
+        /** 用户自建子文件夹内部视图 */
+        SUB_FOLDER,
+        /** 系统通话记录文件夹视图 */
+        CALL_RECORD_FOLDER
     };
 
+    /** 当前列表视图状态 */
     private ListEditState mState;
 
+    /** 异步 ContentResolver 查询处理器 */
     private BackgroundQueryHandler mBackgroundQueryHandler;
 
+    /** 列表数据适配器 */
     private NotesListAdapter mNotesListAdapter;
 
+    /** 主列表 ListView 控件 */
     private ListView mNotesListView;
 
+    /** 底部悬浮新建便签按钮 */
     private Button mAddNewNote;
 
+    /** 透明区域触摸穿透分发状态标志 */
     private boolean mDispatch;
 
+    /** 触摸按下时的初始 Y 坐标 */
     private int mOriginY;
 
+    /** 透传至列表的调整后 Y 坐标 */
     private int mDispatchY;
 
+    /** 子文件夹顶部标题栏 */
     private TextView mTitleBar;
 
+    /** 当前所在文件夹主键 ID */
     private long mCurrentFolderId;
 
+    /** ContentResolver 实例 */
     private ContentResolver mContentResolver;
 
+    /** 多选 ActionMode 回调处理器 */
     private ModeCallback mModeCallBack;
 
+    /** 日志标签 */
     private static final String TAG = "NotesListActivity";
 
+    /** 列表滚动速率常量 */
     public static final int NOTES_LISTVIEW_SCROLL_RATE = 30;
 
+    /** 当前长按选中的条目数据对象 */
     private NoteItemData mFocusNoteDataItem;
 
+    /** 子文件夹查询过滤条件 */
     private static final String NORMAL_SELECTION = NoteColumns.PARENT_ID + "=?";
 
+    /** 根目录查询过滤条件（排除系统文件夹，仅当通话记录有内容时才显示通话文件夹） */
     private static final String ROOT_FOLDER_SELECTION = "(" + NoteColumns.TYPE + "<>"
             + Notes.TYPE_SYSTEM + " AND " + NoteColumns.PARENT_ID + "=?)" + " OR ("
             + NoteColumns.ID + "=" + Notes.ID_CALL_RECORD_FOLDER + " AND "
             + NoteColumns.NOTES_COUNT + ">0)";
 
+    /** 打开已有便签的请求码 */
     private final static int REQUEST_CODE_OPEN_NODE = 102;
+    /** 新建便签的请求码 */
     private final static int REQUEST_CODE_NEW_NODE  = 103;
 
+    /**
+     * Activity 创建入口：加载列表布局、初始化控件及首次运行引导便签。
+     *
+     * @param savedInstanceState 状态恢复包
+     */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -147,6 +196,13 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         setAppInfoFromRawRes();
     }
 
+    /**
+     * 从编辑页返回时若发生保存变更（{@code RESULT_OK}），重置适配器游标触发重新加载。
+     *
+     * @param requestCode 请求码
+     * @param resultCode  返回结果码
+     * @param data        返回数据 Intent
+     */
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (resultCode == RESULT_OK
@@ -157,6 +213,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         }
     }
 
+    /**
+     * 首次启动应用时从 {@code R.raw.introduction} 读取默认使用指南并插入一条红色引导便签。
+     */
     private void setAppInfoFromRawRes() {
         SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(this);
         if (!sp.getBoolean(PREFERENCE_ADD_INTRODUCTION, false)) {
@@ -203,12 +262,18 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         }
     }
 
+    /**
+     * Activity 启动回调：触发异步查询以加载当前目录下的便签与文件夹列表。
+     */
     @Override
     protected void onStart() {
         super.onStart();
         startAsyncNotesListQuery();
     }
 
+    /**
+     * 绑定列表视图、页脚、适配器、新建按钮及长按/点击事件监听器。
+     */
     private void initResources() {
         mContentResolver = this.getContentResolver();
         mBackgroundQueryHandler = new BackgroundQueryHandler(this.getContentResolver());
@@ -231,6 +296,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         mModeCallBack = new ModeCallback();
     }
 
+    /**
+     * 列表多选批量操作回调类：管理 ActionMode 顶部全选下拉菜单、选中状态维护与删除/移动菜单分发。
+     */
     private class ModeCallback implements ListView.MultiChoiceModeListener, OnMenuItemClickListener {
         private DropdownMenu mDropDownMenu;
         private ActionMode mActionMode;
@@ -344,6 +412,10 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         }
     }
 
+    /**
+     * 新建按钮透明区域触摸监听器：将点击在按钮上方斜切透明区内的事件透传给底层 ListView，
+     * 避免遮挡最后一条便签的点击操作。
+     */
     private class NewNoteOnTouchListener implements OnTouchListener {
 
         public boolean onTouch(View v, MotionEvent event) {
@@ -406,6 +478,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
 
     };
 
+    /**
+     * 发起异步数据库查询，按类型降序、修改时间降序拉取当前文件夹内容。
+     */
     private void startAsyncNotesListQuery() {
         String selection = (mCurrentFolderId == Notes.ID_ROOT_FOLDER) ? ROOT_FOLDER_SELECTION
                 : NORMAL_SELECTION;
@@ -415,6 +490,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                 }, NoteColumns.TYPE + " DESC," + NoteColumns.MODIFIED_DATE + " DESC");
     }
 
+    /**
+     * 异步查询处理器：区分主列表刷新与移动目标文件夹列表弹窗两个查询令牌。
+     */
     private final class BackgroundQueryHandler extends AsyncQueryHandler {
         public BackgroundQueryHandler(ContentResolver contentResolver) {
             super(contentResolver);
@@ -439,6 +517,11 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         }
     }
 
+    /**
+     * 弹出目标文件夹选择对话框，用户选中后批量将勾选便签移动至该文件夹。
+     *
+     * @param cursor 目标文件夹数据库游标
+     */
     private void showFolderListMenu(Cursor cursor) {
         AlertDialog.Builder builder = new AlertDialog.Builder(NotesListActivity.this);
         builder.setTitle(R.string.menu_title_select_folder);
@@ -460,6 +543,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         builder.show();
     }
 
+    /**
+     * 在当前文件夹下跳转 {@link NoteEditActivity} 创建一条新便签。
+     */
     private void createNewNote() {
         Intent intent = new Intent(this, NoteEditActivity.class);
         intent.setAction(Intent.ACTION_INSERT_OR_EDIT);
@@ -467,6 +553,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         this.startActivityForResult(intent, REQUEST_CODE_NEW_NODE);
     }
 
+    /**
+     * 在后台异步任务中执行批量删除（未同步时物理删除，已同步时移入回收站），并在完成后刷新对应桌面微件。
+     */
     private void batchDelete() {
         new AsyncTask<Void, Void, HashSet<AppWidgetAttribute>>() {
             protected HashSet<AppWidgetAttribute> doInBackground(Void... unused) {
@@ -504,6 +593,11 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         }.execute();
     }
 
+    /**
+     * 删除指定用户文件夹并同步刷新该文件夹内便签绑定的桌面微件。
+     *
+     * @param folderId 待删除文件夹 ID
+     */
     private void deleteFolder(long folderId) {
         if (folderId == Notes.ID_ROOT_FOLDER) {
             Log.e(TAG, "Wrong folder id, should not happen " + folderId);
@@ -531,6 +625,11 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         }
     }
 
+    /**
+     * 打开指定便签进入编辑页。
+     *
+     * @param data 被点击的便签数据项
+     */
     private void openNode(NoteItemData data) {
         Intent intent = new Intent(this, NoteEditActivity.class);
         intent.setAction(Intent.ACTION_VIEW);
@@ -538,6 +637,11 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         this.startActivityForResult(intent, REQUEST_CODE_OPEN_NODE);
     }
 
+    /**
+     * 进入指定子文件夹或通话记录文件夹，更新状态与顶部标题栏并重新查询列表。
+     *
+     * @param data 被点击的文件夹数据项
+     */
     private void openFolder(NoteItemData data) {
         mCurrentFolderId = data.getId();
         startAsyncNotesListQuery();
@@ -555,6 +659,11 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         mTitleBar.setVisibility(View.VISIBLE);
     }
 
+    /**
+     * 按钮点击回调：响应“新建便签”悬浮按钮点击。
+     *
+     * @param v 被点击视图
+     */
     public void onClick(View v) {
         if (v.getId() == R.id.btn_new_note) {
             createNewNote();
@@ -573,6 +682,11 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         inputMethodManager.hideSoftInputFromWindow(view.getWindowToken(), 0);
     }
 
+    /**
+     * 弹出新建文件夹或重命名文件夹输入对话框，带重名校验与空输入确定按钮禁用控制。
+     *
+     * @param create {@code true} 表示新建文件夹，{@code false} 表示重命名当前长按文件夹
+     */
     private void showCreateOrModifyFolderDialog(final boolean create) {
         final AlertDialog.Builder builder = new AlertDialog.Builder(this);
         View view = LayoutInflater.from(this).inflate(R.layout.dialog_edit_text, null);
@@ -601,7 +715,12 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         final Dialog dialog = builder.setView(view).show();
         final Button positive = (Button)dialog.findViewById(android.R.id.button1);
         positive.setOnClickListener(new OnClickListener() {
-            public void onClick(View v) {
+            /**
+     * 按钮点击回调：响应“新建便签”悬浮按钮点击。
+     *
+     * @param v 被点击视图
+     */
+    public void onClick(View v) {
                 hideSoftInput(etName);
                 String name = etName.getText().toString();
                 if (DataUtils.checkVisibleFolderName(mContentResolver, name)) {
@@ -658,6 +777,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         });
     }
 
+    /**
+     * 返回键处理：处于子文件夹或通话记录文件夹时返回根目录列表，否则正常退出应用。
+     */
     @Override
     public void onBackPressed() {
         switch (mState) {
@@ -682,6 +804,12 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         }
     }
 
+    /**
+     * 发送广播刷新指定桌面微件内容。
+     *
+     * @param appWidgetId   微件 ID
+     * @param appWidgetType 微件尺寸类型
+     */
     private void updateWidget(int appWidgetId, int appWidgetType) {
         Intent intent = new Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
         if (appWidgetType == Notes.TYPE_WIDGET_2X) {
@@ -754,6 +882,12 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         return true;
     }
 
+    /**
+     * 每次打开选项菜单时按当前所在视图层级加载对应菜单布局并同步“同步/取消同步”标题。
+     *
+     * @param menu 选项菜单
+     * @return 始终返回 {@code true}
+     */
     @Override
     public boolean onPrepareOptionsMenu(Menu menu) {
         menu.clear();
@@ -772,6 +906,12 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         return true;
     }
 
+    /**
+     * 处理主界面选项菜单点击事件（新建文件夹、导出文本、云同步、设置、新建便签、搜索）。
+     *
+     * @param item 菜单项
+     * @return 始终返回 {@code true}
+     */
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         int id = item.getItemId();
@@ -805,6 +945,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         return true;
     }
 
+    /**
+     * 异步调用 {@link BackupUtils#exportToText()} 将全部便签导出到外部存储文本文件，并弹窗展示结果路径。
+     */
     private void exportNoteToText() {
         final BackupUtils backup = BackupUtils.getInstance(NotesListActivity.this);
         new AsyncTask<Void, Void, Integer>() {
@@ -847,16 +990,27 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         }.execute();
     }
 
+    /**
+     * 判断当前是否已绑定同步 Google 账号。
+     *
+     * @return {@code true} 表示处于同步模式
+     */
     private boolean isSyncMode() {
         return NotesPreferenceActivity.getSyncAccountName(this).trim().length() > 0;
     }
 
+    /**
+     * 跳转至系统设置界面 {@link NotesPreferenceActivity}。
+     */
     private void startPreferenceActivity() {
         Activity from = getParent() != null ? getParent() : this;
         Intent intent = new Intent(from, NotesPreferenceActivity.class);
         from.startActivityIfNeeded(intent, -1);
     }
 
+    /**
+     * 列表短按点击监听器：多选模式下切换勾选状态，普通模式下打开文件夹或便签详情页。
+     */
     private class OnListItemClickListener implements OnItemClickListener {
 
         public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
@@ -898,6 +1052,9 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
 
     }
 
+    /**
+     * 发起异步查询获取可用的移动目标文件夹列表（排除回收站与当前所在文件夹）。
+     */
     private void startQueryDestinationFolders() {
         String selection = NoteColumns.TYPE + "=? AND " + NoteColumns.PARENT_ID + "<>? AND " + NoteColumns.ID + "<>?";
         selection = (mState == ListEditState.NOTE_LIST) ? selection:
@@ -916,6 +1073,15 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
                 NoteColumns.MODIFIED_DATE + " DESC");
     }
 
+    /**
+     * 列表长按监听：长按普通便签启动多选 ActionMode，长按文件夹注册上下文菜单监听器。
+     *
+     * @param parent   列表视图
+     * @param view     被长按的行视图
+     * @param position 位置索引
+     * @param id       记录主键 ID
+     * @return 始终返回 {@code false} 以允许上下文菜单继续弹出
+     */
     public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
         if (view instanceof NotesListItem) {
             mFocusNoteDataItem = ((NotesListItem) view).getItemData();

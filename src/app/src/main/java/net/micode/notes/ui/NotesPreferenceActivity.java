@@ -48,27 +48,48 @@ import net.micode.notes.data.Notes.NoteColumns;
 import net.micode.notes.gtask.remote.GTaskSyncService;
 
 
+/**
+ * 便签系统设置界面（UI 层 PreferenceActivity）。
+ * <p>
+ * 负责管理通用偏好设置（如“随机背景色”开关）及 Google Tasks 云同步账号绑定、切换、解绑与
+ * 立即同步/取消同步交互，并通过动态注册 {@link GTaskReceiver} 实时显示同步进度与最近同步时间。
+ */
 public class NotesPreferenceActivity extends PreferenceActivity {
+    /** 偏好设置文件名 */
     public static final String PREFERENCE_NAME = "notes_preferences";
 
+    /** 偏好键：当前绑定的同步 Google 账号名 */
     public static final String PREFERENCE_SYNC_ACCOUNT_NAME = "pref_key_account_name";
 
+    /** 偏好键：最近一次成功同步时间戳 */
     public static final String PREFERENCE_LAST_SYNC_TIME = "pref_last_sync_time";
 
+    /** 偏好键：新建便签是否随机分配背景色 */
     public static final String PREFERENCE_SET_BG_COLOR_KEY = "pref_key_bg_random_appear";
 
+    /** 同步账号设置分组键 */
     private static final String PREFERENCE_SYNC_ACCOUNT_KEY = "pref_sync_account_key";
 
+    /** 系统添加账号 Intent 的授权过滤键 */
     private static final String AUTHORITIES_FILTER_KEY = "authorities";
 
+    /** 同步账号偏好分类容器 */
     private PreferenceCategory mAccountCategory;
 
+    /** 接收后台同步服务进度的广播接收器 */
     private GTaskReceiver mReceiver;
 
+    /** 跳转到系统添加账号界面前的原有账号快照 */
     private Account[] mOriAccounts;
 
+    /** 是否从本界面发起了添加系统账号流程 */
     private boolean mHasAddedAccount;
 
+    /**
+     * Activity 创建回调：启用导航返回图标、加载 XML 设置项、注册同步广播并添加底部同步控制 Header。
+     *
+     * @param icicle 状态保存包
+     */
     @Override
     protected void onCreate(Bundle icicle) {
         super.onCreate(icicle);
@@ -88,6 +109,9 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         getListView().addHeaderView(header, null, true);
     }
 
+    /**
+     * 界面恢复回调：若刚从系统账号设置新增了 Google 账号，则自动识别并设为当前同步账号，随后刷新 UI。
+     */
     @Override
     protected void onResume() {
         super.onResume();
@@ -116,6 +140,9 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         refreshUI();
     }
 
+    /**
+     * 销毁回调：注销动态注册的同步进度广播接收器防止内存泄漏。
+     */
     @Override
     protected void onDestroy() {
         if (mReceiver != null) {
@@ -124,6 +151,9 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         super.onDestroy();
     }
 
+    /**
+     * 重新构建同步账号选择偏好项并绑定点击事件（首次绑定或切换确认）。
+     */
     private void loadAccountPreference() {
         mAccountCategory.removeAll();
 
@@ -154,6 +184,9 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         mAccountCategory.addPreference(accountPref);
     }
 
+    /**
+     * 根据当前同步状态刷新“立即同步/取消同步”按钮与上次同步时间提示标签。
+     */
     private void loadSyncButton() {
         Button syncButton = (Button) findViewById(R.id.preference_sync_button);
         TextView lastSyncTimeView = (TextView) findViewById(R.id.prefenerece_sync_status_textview);
@@ -193,11 +226,15 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         }
     }
 
+    /** 刷新账号信息与同步控制区域界面 */
     private void refreshUI() {
         loadAccountPreference();
         loadSyncButton();
     }
 
+    /**
+     * 弹出系统已登录 Google 账号列表供用户选择，或引导跳转系统“添加账号”页面。
+     */
     private void showSelectAccountAlertDialog() {
         AlertDialog.Builder dialogBuilder = new AlertDialog.Builder(this);
 
@@ -254,6 +291,9 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         });
     }
 
+    /**
+     * 弹出已有同步账号的切换或解绑警告确认框。
+     */
     private void showChangeAccountConfirmAlertDialog() {
         AlertDialog.Builder dialogBuilder = new AlertDialog.Builder(this);
 
@@ -283,11 +323,21 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         dialogBuilder.show();
     }
 
+    /**
+     * 查询系统中已配置的 {@code com.google} 类型账号数组。
+     *
+     * @return Google 账号数组
+     */
     private Account[] getGoogleAccounts() {
         AccountManager accountManager = AccountManager.get(this);
         return accountManager.getAccountsByType("com.google");
     }
 
+    /**
+     * 保存新的同步账号名称，并异步清空本地旧账号残留的 {@code gtask_id} 与 {@code sync_id}。
+     *
+     * @param account 目标账号名
+     */
     private void setSyncAccount(String account) {
         if (!getSyncAccountName(this).equals(account)) {
             SharedPreferences settings = getSharedPreferences(PREFERENCE_NAME, Context.MODE_PRIVATE);
@@ -318,6 +368,9 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         }
     }
 
+    /**
+     * 移除当前同步账号及同步时间记录，并异步重置本地数据库同步字段。
+     */
     private void removeSyncAccount() {
         SharedPreferences settings = getSharedPreferences(PREFERENCE_NAME, Context.MODE_PRIVATE);
         SharedPreferences.Editor editor = settings.edit();
@@ -340,12 +393,24 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         }).start();
     }
 
+    /**
+     * 读取持久化保存的同步 Google 账号名。
+     *
+     * @param context Android 上下文
+     * @return 账号名，未设置返回空字符串
+     */
     public static String getSyncAccountName(Context context) {
         SharedPreferences settings = context.getSharedPreferences(PREFERENCE_NAME,
                 Context.MODE_PRIVATE);
         return settings.getString(PREFERENCE_SYNC_ACCOUNT_NAME, "");
     }
 
+    /**
+     * 持久化保存最近一次成功同步的时间戳。
+     *
+     * @param context Android 上下文
+     * @param time    毫秒时间戳
+     */
     public static void setLastSyncTime(Context context, long time) {
         SharedPreferences settings = context.getSharedPreferences(PREFERENCE_NAME,
                 Context.MODE_PRIVATE);
@@ -354,12 +419,21 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         editor.commit();
     }
 
+    /**
+     * 读取最近一次成功同步的时间戳。
+     *
+     * @param context Android 上下文
+     * @return 毫秒时间戳，未同步过返回 0
+     */
     public static long getLastSyncTime(Context context) {
         SharedPreferences settings = context.getSharedPreferences(PREFERENCE_NAME,
                 Context.MODE_PRIVATE);
         return settings.getLong(PREFERENCE_LAST_SYNC_TIME, 0);
     }
 
+    /**
+     * 同步服务进度广播接收器，在收到进度变化时即时刷新按钮和状态提示文本。
+     */
     private class GTaskReceiver extends BroadcastReceiver {
 
         @Override
@@ -374,6 +448,12 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         }
     }
 
+    /**
+     * ActionBar 返回按钮处理：跳转回便签主列表页并清理顶部栈。
+     *
+     * @param item 被点击的菜单项
+     * @return 是否已消费事件
+     */
     public boolean onOptionsItemSelected(MenuItem item) {
         switch (item.getItemId()) {
             case android.R.id.home:

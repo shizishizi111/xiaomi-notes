@@ -28,12 +28,23 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.NumberPicker;
 
+/**
+ * 自定义日期与时间滚轮组合选择器（UI 层自定义视图）。
+ * <p>
+ * 继承自 {@link FrameLayout}，内部组合了“日期（7 天滑动窗口）、小时、分钟、AM/PM”四个
+ * {@link NumberPicker}，支持 12 小时制与 24 小时制切换、分钟/小时跨越边界时自动进位或借位日期，
+ * 并通过 {@link OnDateTimeChangedListener} 向外同步实时选定时间。
+ */
 public class DateTimePicker extends FrameLayout {
 
+    /** 默认可用状态 */
     private static final boolean DEFAULT_ENABLE_STATE = true;
 
+    /** 半天小时数（12小时制边界） */
     private static final int HOURS_IN_HALF_DAY = 12;
+    /** 全天小时数（24小时制边界） */
     private static final int HOURS_IN_ALL_DAY = 24;
+    /** 日期滚轮展示的一周天数窗口 */
     private static final int DAYS_IN_ALL_WEEK = 7;
     private static final int DATE_SPINNER_MIN_VAL = 0;
     private static final int DATE_SPINNER_MAX_VAL = DAYS_IN_ALL_WEEK - 1;
@@ -46,24 +57,36 @@ public class DateTimePicker extends FrameLayout {
     private static final int AMPM_SPINNER_MIN_VAL = 0;
     private static final int AMPM_SPINNER_MAX_VAL = 1;
 
+    /** 日期滚轮 */
     private final NumberPicker mDateSpinner;
+    /** 小时滚轮 */
     private final NumberPicker mHourSpinner;
+    /** 分钟滚轮 */
     private final NumberPicker mMinuteSpinner;
+    /** 上午/下午滚轮（仅 12 小时制显示） */
     private final NumberPicker mAmPmSpinner;
+    /** 内部维护的当前日历时间 */
     private Calendar mDate;
 
+    /** 日期滚轮格式化后的 7 天显示文本数组 */
     private String[] mDateDisplayValues = new String[DAYS_IN_ALL_WEEK];
 
+    /** 当前是否为上午 */
     private boolean mIsAm;
 
+    /** 是否为 24 小时制 */
     private boolean mIs24HourView;
 
+    /** 控件当前启用状态 */
     private boolean mIsEnabled = DEFAULT_ENABLE_STATE;
 
+    /** 初始化阶段标志，用于在构造期强制刷新各滚轮 */
     private boolean mInitialising;
 
+    /** 时间变更回调接口 */
     private OnDateTimeChangedListener mOnDateTimeChangedListener;
 
+    /** 日期滚轮变化监听：按偏移天数更新日历并重绘 7 天日期窗口 */
     private NumberPicker.OnValueChangeListener mOnDateChangedListener = new NumberPicker.OnValueChangeListener() {
         @Override
         public void onValueChange(NumberPicker picker, int oldVal, int newVal) {
@@ -73,6 +96,7 @@ public class DateTimePicker extends FrameLayout {
         }
     };
 
+    /** 小时滚轮变化监听：处理 12/24 小时制跨午夜或跨中午时的上下午翻转及日期加减 */
     private NumberPicker.OnValueChangeListener mOnHourChangedListener = new NumberPicker.OnValueChangeListener() {
         @Override
         public void onValueChange(NumberPicker picker, int oldVal, int newVal) {
@@ -115,6 +139,7 @@ public class DateTimePicker extends FrameLayout {
         }
     };
 
+    /** 分钟滚轮变化监听：59→0 进位加一小时，0→59 借位减一小时 */
     private NumberPicker.OnValueChangeListener mOnMinuteChangedListener = new NumberPicker.OnValueChangeListener() {
         @Override
         public void onValueChange(NumberPicker picker, int oldVal, int newVal) {
@@ -144,6 +169,7 @@ public class DateTimePicker extends FrameLayout {
         }
     };
 
+    /** 上午/下午滚轮变化监听：同步增减 12 小时 */
     private NumberPicker.OnValueChangeListener mOnAmPmChangedListener = new NumberPicker.OnValueChangeListener() {
         @Override
         public void onValueChange(NumberPicker picker, int oldVal, int newVal) {
@@ -158,19 +184,50 @@ public class DateTimePicker extends FrameLayout {
         }
     };
 
+    /**
+     * 日期时间选择变更回调接口。
+     */
     public interface OnDateTimeChangedListener {
+        /**
+         * 当任意滚轮数值改变后触发。
+         *
+         * @param view       当前选择器实例
+         * @param year       年份
+         * @param month      月份（0~11）
+         * @param dayOfMonth 日期
+         * @param hourOfDay  24小时制小时数
+         * @param minute     分钟数
+         */
         void onDateTimeChanged(DateTimePicker view, int year, int month,
                 int dayOfMonth, int hourOfDay, int minute);
     }
 
+    /**
+     * 默认构造方法，以当前系统时间初始化。
+     *
+     * @param context Android 上下文
+     */
     public DateTimePicker(Context context) {
         this(context, System.currentTimeMillis());
     }
 
+    /**
+     * 指定初始时间戳并按系统默认 12/24 小时制构造。
+     *
+     * @param context Android 上下文
+     * @param date    初始毫秒时间戳
+     */
     public DateTimePicker(Context context, long date) {
         this(context, date, DateFormat.is24HourFormat(context));
     }
 
+    /**
+     * 完整构造方法：加载布局并初始化所有滚轮及默认时间。
+     *
+     * @param context      Android 上下文
+     * @param date         初始毫秒时间戳
+     * @param is24HourView 是否使用 24 小时制
+     */
     public DateTimePicker(Context context, long date, boolean is24HourView) {
         super(context);
         mDate = Calendar.getInstance();
@@ -214,6 +271,11 @@ public class DateTimePicker extends FrameLayout {
         mInitialising = false;
     }
 
+    /**
+     * 统一设置容器及其内部全部滚轮的启用/禁用状态。
+     *
+     * @param enabled 是否启用交互
+     */
     @Override
     public void setEnabled(boolean enabled) {
         if (mIsEnabled == enabled) {
@@ -227,24 +289,29 @@ public class DateTimePicker extends FrameLayout {
         mIsEnabled = enabled;
     }
 
+    /**
+     * 返回当前控件是否可用。
+     *
+     * @return 启用状态
+     */
     @Override
     public boolean isEnabled() {
         return mIsEnabled;
     }
 
     /**
-     * Get the current date in millis
+     * 获取当前选定时间的毫秒时间戳。
      *
-     * @return the current date in millis
+     * @return 毫秒级时间戳
      */
     public long getCurrentDateInTimeMillis() {
         return mDate.getTimeInMillis();
     }
 
     /**
-     * Set the current date
+     * 使用毫秒时间戳更新选择器显示时间。
      *
-     * @param date The current date in millis
+     * @param date 目标毫秒时间戳
      */
     public void setCurrentDate(long date) {
         Calendar cal = Calendar.getInstance();
@@ -254,13 +321,13 @@ public class DateTimePicker extends FrameLayout {
     }
 
     /**
-     * Set the current date
+     * 按年、月、日、时、分精确设置当前时间。
      *
-     * @param year The current year
-     * @param month The current month
-     * @param dayOfMonth The current dayOfMonth
-     * @param hourOfDay The current hourOfDay
-     * @param minute The current minute
+     * @param year       年份
+     * @param month      月份
+     * @param dayOfMonth 日
+     * @param hourOfDay  小时（24 小时制）
+     * @param minute     分钟
      */
     public void setCurrentDate(int year, int month,
             int dayOfMonth, int hourOfDay, int minute) {
@@ -271,19 +338,15 @@ public class DateTimePicker extends FrameLayout {
         setCurrentMinute(minute);
     }
 
-    /**
-     * Get current year
-     *
-     * @return The current year
-     */
+    /** 获取当前年份 */
     public int getCurrentYear() {
         return mDate.get(Calendar.YEAR);
     }
 
     /**
-     * Set current year
+     * 设置年份并刷新日期滚轮。
      *
-     * @param year The current year
+     * @param year 目标年份
      */
     public void setCurrentYear(int year) {
         if (!mInitialising && year == getCurrentYear()) {
@@ -294,19 +357,15 @@ public class DateTimePicker extends FrameLayout {
         onDateTimeChanged();
     }
 
-    /**
-     * Get current month in the year
-     *
-     * @return The current month in the year
-     */
+    /** 获取当前月份（0~11） */
     public int getCurrentMonth() {
         return mDate.get(Calendar.MONTH);
     }
 
     /**
-     * Set current month in the year
+     * 设置月份并刷新日期滚轮。
      *
-     * @param month The month in the year
+     * @param month 目标月份
      */
     public void setCurrentMonth(int month) {
         if (!mInitialising && month == getCurrentMonth()) {
@@ -317,19 +376,15 @@ public class DateTimePicker extends FrameLayout {
         onDateTimeChanged();
     }
 
-    /**
-     * Get current day of the month
-     *
-     * @return The day of the month
-     */
+    /** 获取当前日期（月内第几天） */
     public int getCurrentDay() {
         return mDate.get(Calendar.DAY_OF_MONTH);
     }
 
     /**
-     * Set current day of the month
+     * 设置日期并刷新日期滚轮。
      *
-     * @param dayOfMonth The day of the month
+     * @param dayOfMonth 目标日期
      */
     public void setCurrentDay(int dayOfMonth) {
         if (!mInitialising && dayOfMonth == getCurrentDay()) {
@@ -340,14 +395,16 @@ public class DateTimePicker extends FrameLayout {
         onDateTimeChanged();
     }
 
-    /**
-     * Get current hour in 24 hour mode, in the range (0~23)
-     * @return The current hour in 24 hour mode
-     */
+    /** 获取 24 小时制小时数（0~23） */
     public int getCurrentHourOfDay() {
         return mDate.get(Calendar.HOUR_OF_DAY);
     }
 
+    /**
+     * 根据当前 12/24 小时制模式换算小时滚轮应显示的数值。
+     *
+     * @return 显示小时数
+     */
     private int getCurrentHour() {
         if (mIs24HourView){
             return getCurrentHourOfDay();
@@ -362,9 +419,9 @@ public class DateTimePicker extends FrameLayout {
     }
 
     /**
-     * Set current hour in 24 hour mode, in the range (0~23)
+     * 设置小时（传入 24 小时制 0~23），并同步更新 AM/PM 状态与小时滚轮。
      *
-     * @param hourOfDay
+     * @param hourOfDay 24 小时制小时数
      */
     public void setCurrentHour(int hourOfDay) {
         if (!mInitialising && hourOfDay == getCurrentHourOfDay()) {
@@ -389,17 +446,15 @@ public class DateTimePicker extends FrameLayout {
         onDateTimeChanged();
     }
 
-    /**
-     * Get currentMinute
-     *
-     * @return The Current Minute
-     */
+    /** 获取当前分钟数（0~59） */
     public int getCurrentMinute() {
         return mDate.get(Calendar.MINUTE);
     }
 
     /**
-     * Set current minute
+     * 设置分钟数并刷新分钟滚轮。
+     *
+     * @param minute 目标分钟数
      */
     public void setCurrentMinute(int minute) {
         if (!mInitialising && minute == getCurrentMinute()) {
@@ -410,17 +465,15 @@ public class DateTimePicker extends FrameLayout {
         onDateTimeChanged();
     }
 
-    /**
-     * @return true if this is in 24 hour view else false.
-     */
+    /** 判断当前是否处于 24 小时制视图 */
     public boolean is24HourView () {
         return mIs24HourView;
     }
 
     /**
-     * Set whether in 24 hour or AM/PM mode.
+     * 切换 24 小时制或 12 小时（AM/PM）视图模式。
      *
-     * @param is24HourView True for 24 hour mode. False for AM/PM mode.
+     * @param is24HourView {@code true} 为 24 小时制
      */
     public void set24HourView(boolean is24HourView) {
         if (mIs24HourView == is24HourView) {
@@ -434,6 +487,9 @@ public class DateTimePicker extends FrameLayout {
         updateAmPmControl();
     }
 
+    /**
+     * 以当前选中日期为中心重建前后共 7 天的日期滚轮显示标签，始终将选中日置于中央下标 3。
+     */
     private void updateDateControl() {
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(mDate.getTimeInMillis());
@@ -448,6 +504,7 @@ public class DateTimePicker extends FrameLayout {
         mDateSpinner.invalidate();
     }
 
+    /** 根据 24 小时制配置更新 AM/PM 滚轮的可见性与当前选中项 */
     private void updateAmPmControl() {
         if (mIs24HourView) {
             mAmPmSpinner.setVisibility(View.GONE);
@@ -458,6 +515,7 @@ public class DateTimePicker extends FrameLayout {
         }
     }
 
+    /** 根据 12/24 小时制模式刷新小时滚轮的最小与最大值边界 */
     private void updateHourControl() {
         if (mIs24HourView) {
             mHourSpinner.setMinValue(HOUR_SPINNER_MIN_VAL_24_HOUR_VIEW);
@@ -469,13 +527,15 @@ public class DateTimePicker extends FrameLayout {
     }
 
     /**
-     * Set the callback that indicates the 'Set' button has been pressed.
-     * @param callback the callback, if null will do nothing
+     * 注册时间变更监听回调。
+     *
+     * @param callback 监听器实现
      */
     public void setOnDateTimeChangedListener(OnDateTimeChangedListener callback) {
         mOnDateTimeChangedListener = callback;
     }
 
+    /** 触发时间变更回调通知外层对话框 */
     private void onDateTimeChanged() {
         if (mOnDateTimeChangedListener != null) {
             mOnDateTimeChangedListener.onDateTimeChanged(this, getCurrentYear(),

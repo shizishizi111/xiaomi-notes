@@ -72,18 +72,33 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 
+/**
+ * 便签编辑主界面（UI 层核心 Activity）。
+ * <p>
+ * 负责单条便签（普通文本便签、清单 CheckList 便签以及通话记录便签）的新建、加载、编辑、保存与删除，
+ * 并集成背景颜色面板切换、4 档字体大小调整、定时提醒闹钟配置、桌面快捷方式创建、文本分享、
+ * 搜索关键词高亮以及桌面微件同步更新等功能。
+ */
 public class NoteEditActivity extends Activity implements OnClickListener,
         NoteSettingChangedListener, OnTextViewChangeListener {
+    /**
+     * 编辑页顶部标题栏控件持有者（显示修改时间、提醒图标与颜色切换按钮）。
+     */
     private class HeadViewHolder {
+        /** 最后修改时间文本 */
         public TextView tvModified;
 
+        /** 提醒闹钟小图标 */
         public ImageView ivAlertIcon;
 
+        /** 提醒日期倒计时/过期提示文本 */
         public TextView tvAlertDate;
 
+        /** 背景颜色选择器弹出按钮 */
         public ImageView ibSetBgColor;
     }
 
+    /** 颜色选择面板按钮 ID 到颜色索引的映射表 */
     private static final Map<Integer, Integer> sBgSelectorBtnsMap = new HashMap<Integer, Integer>();
     static {
         sBgSelectorBtnsMap.put(R.id.iv_bg_yellow, ResourceParser.YELLOW);
@@ -93,6 +108,7 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         sBgSelectorBtnsMap.put(R.id.iv_bg_white, ResourceParser.WHITE);
     }
 
+    /** 颜色索引到选中对勾图标 View ID 的映射表 */
     private static final Map<Integer, Integer> sBgSelectorSelectionMap = new HashMap<Integer, Integer>();
     static {
         sBgSelectorSelectionMap.put(ResourceParser.YELLOW, R.id.iv_bg_yellow_select);
@@ -102,6 +118,7 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         sBgSelectorSelectionMap.put(ResourceParser.WHITE, R.id.iv_bg_white_select);
     }
 
+    /** 字号选择面板按钮 ID 到字号索引的映射表 */
     private static final Map<Integer, Integer> sFontSizeBtnsMap = new HashMap<Integer, Integer>();
     static {
         sFontSizeBtnsMap.put(R.id.ll_font_large, ResourceParser.TEXT_LARGE);
@@ -110,6 +127,7 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         sFontSizeBtnsMap.put(R.id.ll_font_super, ResourceParser.TEXT_SUPER);
     }
 
+    /** 字号索引到选中标记图标 View ID 的映射表 */
     private static final Map<Integer, Integer> sFontSelectorSelectionMap = new HashMap<Integer, Integer>();
     static {
         sFontSelectorSelectionMap.put(ResourceParser.TEXT_LARGE, R.id.iv_large_select);
@@ -118,37 +136,59 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         sFontSelectorSelectionMap.put(ResourceParser.TEXT_SUPER, R.id.iv_super_select);
     }
 
+    /** 日志标签 */
     private static final String TAG = "NoteEditActivity";
 
+    /** 顶部标题栏控件持有者 */
     private HeadViewHolder mNoteHeaderHolder;
 
+    /** 顶部标题栏容器视图 */
     private View mHeadViewPanel;
 
+    /** 背景颜色选择面板 */
     private View mNoteBgColorSelector;
 
+    /** 字体大小选择面板 */
     private View mFontSizeSelector;
 
+    /** 普通文本模式下的主编辑框 */
     private EditText mNoteEditor;
 
+    /** 正文滚动外层容器 */
     private View mNoteEditorPanel;
 
+    /** 当前正在编辑的便签领域工作对象 */
     private WorkingNote mWorkingNote;
 
+    /** 默认 SharedPreferences 实例 */
     private SharedPreferences mSharedPrefs;
+    /** 当前字号索引 */
     private int mFontSizeId;
 
+    /** 字号偏好存储键 */
     private static final String PREFERENCE_FONT_SIZE = "pref_font_size";
 
+    /** 发送到桌面快捷方式标题最大长度 */
     private static final int SHORTCUT_ICON_TITLE_MAX_LEN = 10;
 
+    /** 清单模式“已完成”前缀符号（√） */
     public static final String TAG_CHECKED = String.valueOf('\u221A');
+    /** 清单模式“未完成”前缀符号（□） */
     public static final String TAG_UNCHECKED = String.valueOf('\u25A1');
 
+    /** 清单模式下的动态行容器 */
     private LinearLayout mEditTextList;
 
+    /** 来自全局搜索的查询词，用于正文关键词高亮 */
     private String mUserQuery;
+    /** 搜索高亮正则匹配器 */
     private Pattern mPattern;
 
+    /**
+     * Activity 创建入口：加载编辑界面布局并初始化便签状态与视图控件。
+     *
+     * @param savedInstanceState 状态恢复包
+     */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -179,6 +219,12 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         }
     }
 
+    /**
+     * 根据启动 Intent 的 Action（查看现有便签 / 新建或通话便签）初始化 {@link WorkingNote}。
+     *
+     * @param intent 启动或新传入的 Intent
+     * @return 初始化成功返回 {@code true}，无效数据或缺失 ID 时关闭界面并返回 {@code false}
+     */
     private boolean initActivityState(Intent intent) {
         /**
          * If the user specified the {@link Intent#ACTION_VIEW} but not provided with id,
@@ -262,12 +308,18 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         return true;
     }
 
+    /**
+     * 界面恢复时根据当前工作便签刷新编辑界面内容、颜色皮肤、字号与提醒头栏。
+     */
     @Override
     protected void onResume() {
         super.onResume();
         initNoteScreen();
     }
 
+    /**
+     * 按当前 {@link WorkingNote} 的模式、背景色、修改时间与提醒状态初始化全部编辑界面控件。
+     */
     private void initNoteScreen() {
         mNoteEditor.setTextAppearance(this, TextAppearanceResources
                 .getTexAppearanceResource(mFontSizeId));
@@ -295,6 +347,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         showAlertHeader();
     }
 
+    /**
+     * 根据当前便签是否设置闹钟及其是否已过期，更新顶部提醒图标与倒计时提示。
+     */
     private void showAlertHeader() {
         if (mWorkingNote.hasClockAlert()) {
             long time = System.currentTimeMillis();
@@ -312,12 +367,22 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         };
     }
 
+    /**
+     * 复用 {@code singleTop} 实例收到新 Intent 时重新加载目标便签状态。
+     *
+     * @param intent 新传入的 Intent
+     */
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         initActivityState(intent);
     }
 
+    /**
+     * 异常销毁前保存状态：若新建便签尚未入库则先触发保存，并将便签 ID 写入 {@code outState}。
+     *
+     * @param outState 状态保存包
+     */
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
@@ -333,6 +398,12 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         Log.d(TAG, "Save working note id: " + mWorkingNote.getNoteId() + " onSaveInstanceState");
     }
 
+    /**
+     * 拦截触摸分发事件：当颜色面板或字号面板展开且用户点击面板外部区域时，自动收起浮层面板。
+     *
+     * @param ev 触摸事件
+     * @return 是否已消费事件
+     */
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (mNoteBgColorSelector.getVisibility() == View.VISIBLE
@@ -349,6 +420,13 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         return super.dispatchTouchEvent(ev);
     }
 
+    /**
+     * 判断触摸点屏幕坐标是否落在指定视图的矩形边界内。
+     *
+     * @param view 目标视图
+     * @param ev   触摸事件
+     * @return 落在视图内返回 {@code true}
+     */
     private boolean inRangeOfView(View view, MotionEvent ev) {
         int []location = new int[2];
         view.getLocationOnScreen(location);
@@ -363,6 +441,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         return true;
     }
 
+    /**
+     * 绑定界面所有子控件、注册颜色/字号按钮点击事件并读取持久化字号偏好。
+     */
     private void initResources() {
         mHeadViewPanel = findViewById(R.id.note_title);
         mNoteHeaderHolder = new HeadViewHolder();
@@ -397,6 +478,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         mEditTextList = (LinearLayout) findViewById(R.id.note_edit_list);
     }
 
+    /**
+     * 界面暂停时自动持久化当前正在编辑的便签并收起设置浮层。
+     */
     @Override
     protected void onPause() {
         super.onPause();
@@ -406,6 +490,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         clearSettingState();
     }
 
+    /**
+     * 若当前便签绑定了桌面微件（2x2 或 4x4），发送系统广播通知对应 {@code AppWidgetProvider} 刷新。
+     */
     private void updateWidget() {
         Intent intent = new Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
         if (mWorkingNote.getWidgetType() == Notes.TYPE_WIDGET_2X) {
@@ -425,6 +512,11 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         setResult(RESULT_OK, intent);
     }
 
+    /**
+     * 处理顶部换肤按钮、颜色色块按钮以及字号选项按钮的点击事件。
+     *
+     * @param v 被点击视图
+     */
     public void onClick(View v) {
         int id = v.getId();
         if (id == R.id.btn_set_bg_color) {
@@ -452,6 +544,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         }
     }
 
+    /**
+     * 返回键处理：优先收起展开的颜色/字号面板，否则保存便签后退出。
+     */
     @Override
     public void onBackPressed() {
         if(clearSettingState()) {
@@ -462,6 +557,11 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         super.onBackPressed();
     }
 
+    /**
+     * 检查并关闭当前正在显示的浮层设置面板（背景色或字号选择面板）。
+     *
+     * @return 若关闭了任一面板返回 {@code true}，否则返回 {@code false}
+     */
     private boolean clearSettingState() {
         if (mNoteBgColorSelector.getVisibility() == View.VISIBLE) {
             mNoteBgColorSelector.setVisibility(View.GONE);
@@ -473,6 +573,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         return false;
     }
 
+    /**
+     * 背景色变更回调：更新选中打勾状态与编辑区/标题栏背景图。
+     */
     public void onBackgroundColorChanged() {
         findViewById(sBgSelectorSelectionMap.get(mWorkingNote.getBgColorId())).setVisibility(
                 View.VISIBLE);
@@ -480,6 +583,12 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         mHeadViewPanel.setBackgroundResource(mWorkingNote.getTitleBgResId());
     }
 
+    /**
+     * 每次打开选项菜单前动态刷新菜单项（区分普通便签与通话便签、动态切换清单/普通模式及提醒按钮可见性）。
+     *
+     * @param menu 菜单实例
+     * @return 始终返回 {@code true}
+     */
     @Override
     public boolean onPrepareOptionsMenu(Menu menu) {
         if (isFinishing()) {
@@ -505,6 +614,12 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         return true;
     }
 
+    /**
+     * 处理选项菜单点击事件（新建、删除、字体大小、清单切换、分享、发送桌面、设置/取消提醒）。
+     *
+     * @param item 被选中的菜单项
+     * @return 始终返回 {@code true}
+     */
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         int id = item.getItemId();
@@ -543,6 +658,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         return true;
     }
 
+    /**
+     * 弹出日期时间选择对话框设置便签定时提醒。
+     */
     private void setReminder() {
         DateTimePickerDialog d = new DateTimePickerDialog(this, System.currentTimeMillis());
         d.setOnDateTimeSetListener(new OnDateTimeSetListener() {
@@ -564,6 +682,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         context.startActivity(intent);
     }
 
+    /**
+     * 先保存当前便签，再关闭当前页并打开一个同文件夹下的全新空白编辑页。
+     */
     private void createNewNote() {
         // Firstly, save current editing notes
         saveNote();
@@ -576,6 +697,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         startActivity(intent);
     }
 
+    /**
+     * 删除当前便签：若开启同步则先移入回收站等待同步清理，否则直接物理删除并标记删除态。
+     */
     private void deleteCurrentNote() {
         if (mWorkingNote.existInDatabase()) {
             HashSet<Long> ids = new HashSet<Long>();
@@ -598,10 +722,21 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         mWorkingNote.markDeleted(true);
     }
 
+    /**
+     * 判断当前是否已绑定同步 Google 账号。
+     *
+     * @return {@code true} 表示处于云同步模式
+     */
     private boolean isSyncMode() {
         return NotesPreferenceActivity.getSyncAccountName(this).trim().length() > 0;
     }
 
+    /**
+     * 提醒时间变更回调：向系统 {@link AlarmManager} 注册或取消该便签的唤醒广播闹钟。
+     *
+     * @param date 提醒时间戳（毫秒）
+     * @param set  {@code true} 为设置闹钟，{@code false} 为取消闹钟
+     */
     public void onClockAlertChanged(long date, boolean set) {
         /**
          * User could set clock to an unsaved note, so before setting the
@@ -632,10 +767,17 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         }
     }
 
+    /** 桌面微件变更回调 */
     public void onWidgetChanged() {
         updateWidget();
     }
 
+    /**
+     * 清单行删除回调：移除当前行并将残留文本追加合并至上一行末尾，同时更新后续行索引。
+     *
+     * @param index 被删除行索引
+     * @param text  被删除行的文本内容
+     */
     public void onEditTextDelete(int index, String text) {
         int childCount = mEditTextList.getChildCount();
         if (childCount == 1) {
@@ -662,6 +804,12 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         edit.setSelection(length);
     }
 
+    /**
+     * 清单行回车新增回调：在指定位置插入新的清单输入框并重排后续项索引。
+     *
+     * @param index 新行插入位置
+     * @param text  带入新行的初始文本
+     */
     public void onEditTextEnter(int index, String text) {
         /**
          * Should not happen, check for debug
@@ -681,6 +829,11 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         }
     }
 
+    /**
+     * 将便签正文按换行符拆分为逐行 {@code note_edit_list_item} 控件并切换为清单模式视图。
+     *
+     * @param text 完整便签正文
+     */
     private void switchToListMode(String text) {
         mEditTextList.removeAllViews();
         String[] items = text.split("\n");
@@ -698,6 +851,13 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         mEditTextList.setVisibility(View.VISIBLE);
     }
 
+    /**
+     * 若存在搜索关键词 {@code userQuery}，对正文中所有匹配片段施加背景高亮样式。
+     *
+     * @param fullText  待渲染文本
+     * @param userQuery 搜索关键词
+     * @return 带高亮 Span 的文本对象
+     */
     private Spannable getHighlightQueryResult(String fullText, String userQuery) {
         SpannableString spannable = new SpannableString(fullText == null ? "" : fullText);
         if (!TextUtils.isEmpty(userQuery)) {
@@ -715,6 +875,13 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         return spannable;
     }
 
+    /**
+     * 构造单行清单视图：根据前缀 {@link #TAG_CHECKED}/{@link #TAG_UNCHECKED} 设置勾选框与删除线样式。
+     *
+     * @param item  单行原始文本
+     * @param index 行索引
+     * @return 填充完毕的行视图
+     */
     private View getListItem(String item, int index) {
         View view = LayoutInflater.from(this).inflate(R.layout.note_edit_list_item, null);
         final NoteEditText edit = (NoteEditText) view.findViewById(R.id.et_edit_text);
@@ -746,6 +913,12 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         return view;
     }
 
+    /**
+     * 清单行焦点或内容变化回调：控制对应行左侧复选框的显示与隐藏。
+     *
+     * @param index   行索引
+     * @param hasText 是否有文本或当前聚焦
+     */
     public void onTextChange(int index, boolean hasText) {
         if (index >= mEditTextList.getChildCount()) {
             Log.e(TAG, "Wrong index, should not happen");
@@ -758,6 +931,12 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         }
     }
 
+    /**
+     * 清单/普通文本模式切换回调：在清单控件列表与单一文本框之间相互转换并同步文本内容。
+     *
+     * @param oldMode 原模式
+     * @param newMode 新模式
+     */
     public void onCheckListModeChanged(int oldMode, int newMode) {
         if (newMode == TextNote.MODE_CHECK_LIST) {
             switchToListMode(mNoteEditor.getText().toString());
@@ -772,6 +951,11 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         }
     }
 
+    /**
+     * 从当前活跃视图（清单行列表或单文本框）收集最新正文文本并写回 {@link WorkingNote}。
+     *
+     * @return 清单模式下是否存在已勾选条目
+     */
     private boolean getWorkingText() {
         boolean hasChecked = false;
         if (mWorkingNote.getCheckListMode() == TextNote.MODE_CHECK_LIST) {
@@ -795,6 +979,11 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         return hasChecked;
     }
 
+    /**
+     * 收集最新文本并持久化当前便签，保存成功时设置 {@code RESULT_OK} 通知列表刷新。
+     *
+     * @return 实际保存了更改返回 {@code true}
+     */
     private boolean saveNote() {
         getWorkingText();
         boolean saved = mWorkingNote.saveNote();
@@ -811,6 +1000,9 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         return saved;
     }
 
+    /**
+     * 将当前便签作为快捷方式发送到系统桌面 Launcher（若便签尚未落库则先自动保存）。
+     */
     private void sendToDesktop() {
         /**
          * Before send message to home, we should make sure that current
@@ -846,6 +1038,12 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         }
     }
 
+    /**
+     * 生成桌面快捷方式标题：剥离清单符号并截断至最大长度。
+     *
+     * @param content 便签正文
+     * @return 快捷方式标题
+     */
     private String makeShortcutIconTitle(String content) {
         content = content.replace(TAG_CHECKED, "");
         content = content.replace(TAG_UNCHECKED, "");
@@ -853,10 +1051,12 @@ public class NoteEditActivity extends Activity implements OnClickListener,
                 SHORTCUT_ICON_TITLE_MAX_LEN) : content;
     }
 
+    /** 弹出短时 Toast 提示 */
     private void showToast(int resId) {
         showToast(resId, Toast.LENGTH_SHORT);
     }
 
+    /** 弹出指定时长的 Toast 提示 */
     private void showToast(int resId, int duration) {
         Toast.makeText(this, resId, duration).show();
     }

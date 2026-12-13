@@ -25,10 +25,21 @@ import android.util.Log;
 
 import java.util.HashMap;
 
+/**
+ * 联系人查询辅助类（数据访问层）。
+ * <p>
+ * 负责根据电话号码从系统通讯录 {@link android.provider.ContactsContract} 中检索联系人显示名称，
+ * 并在内存中通过静态缓存 {@code sContactCache} 减少重复的 ContentResolver 查询开销。
+ * 主要供通话记录便签模块（如 {@link net.micode.notes.ui.NoteEditActivity} 和
+ * {@link net.micode.notes.ui.NotesListItem}）使用。
+ */
 public class Contact {
+    /** 电话号码到联系人显示名称的内存缓存 */
     private static HashMap<String, String> sContactCache;
+    /** 日志标签 */
     private static final String TAG = "Contact";
 
+    /** 查询系统联系人数据的 SQL 过滤条件模板，'+' 占位符将替换为最小匹配号码 */
     private static final String CALLER_ID_SELECTION = "PHONE_NUMBERS_EQUAL(" + Phone.NUMBER
     + ",?) AND " + Data.MIMETYPE + "='" + Phone.CONTENT_ITEM_TYPE + "'"
     + " AND " + Data.RAW_CONTACT_ID + " IN "
@@ -36,15 +47,25 @@ public class Contact {
             + " FROM phone_lookup"
             + " WHERE min_match = '+')";
 
+    /**
+     * 根据电话号码获取对应的联系人显示名称。
+     *
+     * @param context     Android 上下文，用于获取 {@link android.content.ContentResolver}
+     * @param phoneNumber 需要查询的电话号码字符串
+     * @return 若匹配成功返回联系人显示名称，否则返回 {@code null}
+     */
     public static String getContact(Context context, String phoneNumber) {
+        // 懒加载初始化内存缓存
         if(sContactCache == null) {
             sContactCache = new HashMap<String, String>();
         }
 
+        // 命中缓存则直接返回，避免跨进程查询通讯录
         if(sContactCache.containsKey(phoneNumber)) {
             return sContactCache.get(phoneNumber);
         }
 
+        /* 构造最小匹配条件并通过 ContentResolver 查询系统通讯录 */
         String selection = CALLER_ID_SELECTION.replace("+",
                 PhoneNumberUtils.toCallerIDMinMatch(phoneNumber));
         Cursor cursor = context.getContentResolver().query(
@@ -54,16 +75,17 @@ public class Contact {
                 new String[] { phoneNumber },
                 null);
 
+        /* 读取首行记录并写入缓存，同时在 finally 中确保游标关闭 */
         if (cursor != null && cursor.moveToFirst()) {
             try {
                 String name = cursor.getString(0);
-                sContactCache.put(phoneNumber, name);
+                sContactCache.put(phoneNumber, name); // 写入缓存供后续复用
                 return name;
             } catch (IndexOutOfBoundsException e) {
                 Log.e(TAG, " Cursor get string error " + e.toString());
                 return null;
             } finally {
-                cursor.close();
+                cursor.close(); // 释放数据库游标资源
             }
         } else {
             Log.d(TAG, "No contact matched with number:" + phoneNumber);

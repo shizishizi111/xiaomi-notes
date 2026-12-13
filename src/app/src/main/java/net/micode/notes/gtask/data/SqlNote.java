@@ -38,11 +38,21 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 
 
+/**
+ * 同步专用 {@code note} 主表及关联 {@link SqlData} 聚合实体（同步数据层）。
+ * <p>
+ * 负责在云同步期间完整加载一条本地便签或文件夹及其所有 {@code data} 明细，
+ * 支持与 {@link MetaData} / {@link Task} 之间基于 JSON 的双向序列化与差分更新，
+ * 并在 {@link #commit(boolean)} 中利用 {@code version} 实现乐观并发控制。
+ */
 public class SqlNote {
+    /** 日志标签 */
     private static final String TAG = SqlNote.class.getSimpleName();
 
+    /** 无效主键值占位 */
     private static final int INVALID_ID = -99999;
 
+    /** 查询 {@code note} 表全量同步字段的列投影 */
     public static final String[] PROJECTION_NOTE = new String[] {
             NoteColumns.ID, NoteColumns.ALERTED_DATE, NoteColumns.BG_COLOR_ID,
             NoteColumns.CREATED_DATE, NoteColumns.HAS_ATTACHMENT, NoteColumns.MODIFIED_DATE,
@@ -122,6 +132,11 @@ public class SqlNote {
 
     private ArrayList<SqlData> mDataList;
 
+    /**
+     * 构造方法：创建一条待写入数据库的新 {@link SqlNote} 对象。
+     *
+     * @param context Android 上下文
+     */
     public SqlNote(Context context) {
         mContext = context;
         mContentResolver = context.getContentResolver();
@@ -143,6 +158,12 @@ public class SqlNote {
         mDataList = new ArrayList<SqlData>();
     }
 
+    /**
+     * 构造方法：从当前定位的游标行构造 {@link SqlNote}，若为便签类型则一并加载其扩展数据。
+     *
+     * @param context Android 上下文
+     * @param c       指向目标记录的数据库游标
+     */
     public SqlNote(Context context, Cursor c) {
         mContext = context;
         mContentResolver = context.getContentResolver();
@@ -154,6 +175,12 @@ public class SqlNote {
         mDiffNoteValues = new ContentValues();
     }
 
+    /**
+     * 构造方法：根据主键 ID 从数据库查询并构造 {@link SqlNote}。
+     *
+     * @param context Android 上下文
+     * @param id      便签或文件夹主键 ID
+     */
     public SqlNote(Context context, long id) {
         mContext = context;
         mContentResolver = context.getContentResolver();
@@ -166,6 +193,11 @@ public class SqlNote {
 
     }
 
+    /**
+     * 按主键 ID 查询数据库并填充主表字段。
+     *
+     * @param id 记录 ID
+     */
     private void loadFromCursor(long id) {
         Cursor c = null;
         try {
@@ -185,6 +217,11 @@ public class SqlNote {
         }
     }
 
+    /**
+     * 从游标读取 {@code note} 表各个属性列到成员变量。
+     *
+     * @param c 数据库游标
+     */
     private void loadFromCursor(Cursor c) {
         mId = c.getLong(ID_COLUMN);
         mAlertDate = c.getLong(ALERTED_DATE_COLUMN);
@@ -200,6 +237,9 @@ public class SqlNote {
         mVersion = c.getLong(VERSION_COLUMN);
     }
 
+    /**
+     * 查询并加载当前便签在 {@code data} 表中的所有扩展数据行到 {@link #mDataList}。
+     */
     private void loadDataContent() {
         Cursor c = null;
         mDataList.clear();
@@ -226,13 +266,19 @@ public class SqlNote {
         }
     }
 
+    /**
+     * 根据同步元数据 JSON 更新主表与明细数据字段，记录需要持久化的增量变化。
+     *
+     * @param js 包含 {@code meta_note} 与 {@code meta_data} 的同步 JSON 对象
+     * @return 解析与设置成功返回 {@code true}，发生 JSON 异常返回 {@code false}
+     */
     public boolean setContent(JSONObject js) {
         try {
             JSONObject note = js.getJSONObject(GTaskStringUtils.META_HEAD_NOTE);
             if (note.getInt(NoteColumns.TYPE) == Notes.TYPE_SYSTEM) {
                 Log.w(TAG, "cannot set system folder");
             } else if (note.getInt(NoteColumns.TYPE) == Notes.TYPE_FOLDER) {
-                // for folder we can only update the snnipet and type
+                // 文件夹节点仅同步名称摘要与类型
                 String snippet = note.has(NoteColumns.SNIPPET) ? note
                         .getString(NoteColumns.SNIPPET) : "";
                 if (mIsCreate || !mSnippet.equals(snippet)) {
@@ -247,6 +293,7 @@ public class SqlNote {
                 }
                 mType = type;
             } else if (note.getInt(NoteColumns.TYPE) == Notes.TYPE_NOTE) {
+                /* 普通便签：逐一比对主表各元数据属性，并迭代同步对应的 data 列表 */
                 JSONArray dataArray = js.getJSONArray(GTaskStringUtils.META_HEAD_DATA);
                 long id = note.has(NoteColumns.ID) ? note.getLong(NoteColumns.ID) : INVALID_ID;
                 if (mIsCreate || mId != id) {
@@ -359,6 +406,11 @@ public class SqlNote {
         return true;
     }
 
+    /**
+     * 将当前内存中的便签或文件夹信息导出为包含 {@code meta_note} 与 {@code meta_data} 的 JSON 对象。
+     *
+     * @return 导出的 JSON 对象，未落库或异常时返回 {@code null}
+     */
     public JSONObject getContent() {
         try {
             JSONObject js = new JSONObject();
@@ -407,39 +459,82 @@ public class SqlNote {
         return null;
     }
 
+    /**
+     * 更新父文件夹 ID 并加入待提交差分集合。
+     *
+     * @param id 父文件夹 ID
+     */
     public void setParentId(long id) {
         mParentId = id;
         mDiffNoteValues.put(NoteColumns.PARENT_ID, id);
     }
 
+    /**
+     * 绑定远端 Google Tasks ID。
+     *
+     * @param gid 远端任务/列表 GID
+     */
     public void setGtaskId(String gid) {
         mDiffNoteValues.put(NoteColumns.GTASK_ID, gid);
     }
 
+    /**
+     * 设置最近一次同步时间戳 ID。
+     *
+     * @param syncId 同步点时间戳
+     */
     public void setSyncId(long syncId) {
         mDiffNoteValues.put(NoteColumns.SYNC_ID, syncId);
     }
 
+    /**
+     * 清除本地修改标志（同步完成后调用）。
+     */
     public void resetLocalModified() {
         mDiffNoteValues.put(NoteColumns.LOCAL_MODIFIED, 0);
     }
 
+    /**
+     * 获取便签或文件夹主键 ID。
+     *
+     * @return 主键 ID
+     */
     public long getId() {
         return mId;
     }
 
+    /**
+     * 获取所属父文件夹 ID。
+     *
+     * @return 父文件夹 ID
+     */
     public long getParentId() {
         return mParentId;
     }
 
+    /**
+     * 获取便签摘要或文件夹名称。
+     *
+     * @return 摘要字符串
+     */
     public String getSnippet() {
         return mSnippet;
     }
 
+    /**
+     * 判断当前记录是否为普通便签节点（而非文件夹）。
+     *
+     * @return {@code true} 表示便签
+     */
     public boolean isNoteType() {
         return mType == Notes.TYPE_NOTE;
     }
 
+    /**
+     * 将本对象及所有子 {@link SqlData} 的增量变更原子提交到本地 SQLite 数据库，随后刷新本地缓存状态。
+     *
+     * @param validateVersion 是否启用乐观锁版本号校验
+     */
     public void commit(boolean validateVersion) {
         if (mIsCreate) {
             if (mId == INVALID_ID && mDiffNoteValues.containsKey(NoteColumns.ID)) {

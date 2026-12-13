@@ -36,11 +36,24 @@ import java.io.IOException;
 import java.io.PrintStream;
 
 
+/**
+ * 便签文本备份导出工具类（工具层）。
+ * <p>
+ * 采用单例模式提供将本地文件夹及便签记录导出为可读纯文本文件的功能，
+ * 内部通过 {@link TextExport} 查询 {@link net.micode.notes.data.NotesProvider} 并按预定义格式写入外部存储。
+ */
 public class BackupUtils {
+    /** 日志标签 */
     private static final String TAG = "BackupUtils";
-    // Singleton stuff
+    /** 单例实例 */
     private static BackupUtils sInstance;
 
+    /**
+     * 获取 {@link BackupUtils} 线程安全单例。
+     *
+     * @param context Android 上下文
+     * @return 工具类单例
+     */
     public static synchronized BackupUtils getInstance(Context context) {
         if (sInstance == null) {
             sInstance = new BackupUtils(context);
@@ -48,43 +61,69 @@ public class BackupUtils {
         return sInstance;
     }
 
-    /**
-     * Following states are signs to represents backup or restore
-     * status
-     */
-    // Currently, the sdcard is not mounted
+    /** 导出/恢复操作状态码常量 */
+    /** 外部存储未挂载 */
     public static final int STATE_SD_CARD_UNMOUONTED           = 0;
-    // The backup file not exist
+    /** 备份文件不存在 */
     public static final int STATE_BACKUP_FILE_NOT_EXIST        = 1;
-    // The data is not well formated, may be changed by other programs
+    /** 备份数据格式损坏 */
     public static final int STATE_DATA_DESTROIED               = 2;
-    // Some run-time exception which causes restore or backup fails
+    /** 系统或 IO 运行时错误 */
     public static final int STATE_SYSTEM_ERROR                 = 3;
-    // Backup or restore success
+    /** 导出或恢复成功 */
     public static final int STATE_SUCCESS                      = 4;
 
+    /** 文本导出执行器 */
     private TextExport mTextExport;
 
+    /**
+     * 私有构造方法，初始化文本导出器。
+     *
+     * @param context Android 上下文
+     */
     private BackupUtils(Context context) {
         mTextExport = new TextExport(context);
     }
 
+    /**
+     * 检查外部存储是否已挂载并可写。
+     *
+     * @return {@code true} 表示外部存储可用
+     */
     private static boolean externalStorageAvailable() {
         return Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState());
     }
 
+    /**
+     * 执行便签全量文本导出。
+     *
+     * @return 导出结果状态码（见 {@code STATE_*} 常量）
+     */
     public int exportToText() {
         return mTextExport.exportToText();
     }
 
+    /**
+     * 获取最近一次导出的文件名。
+     *
+     * @return 导出文件名
+     */
     public String getExportedTextFileName() {
         return mTextExport.mFileName;
     }
 
+    /**
+     * 获取最近一次导出的文件目录路径。
+     *
+     * @return 目录路径字符串
+     */
     public String getExportedTextFileDir() {
         return mTextExport.mFileDirectory;
     }
 
+    /**
+     * 内部文本导出实现类，负责遍历文件夹、便签和通话记录并格式化输出到文件流。
+     */
     private static class TextExport {
         private static final String[] NOTE_PROJECTION = {
                 NoteColumns.ID,
@@ -137,10 +176,13 @@ public class BackupUtils {
         }
 
         /**
-         * Export the folder identified by folder id to text
+         * 将指定文件夹下的全部便签导出到打印流。
+         *
+         * @param folderId 文件夹主键 ID
+         * @param ps       目标输出打印流
          */
         private void exportFolderToText(String folderId, PrintStream ps) {
-            // Query notes belong to this folder
+            // 查询属于该文件夹的便签记录
             Cursor notesCursor = mContext.getContentResolver().query(Notes.CONTENT_NOTE_URI,
                     NOTE_PROJECTION, NoteColumns.PARENT_ID + "=?", new String[] {
                         folderId
@@ -149,13 +191,12 @@ public class BackupUtils {
             if (notesCursor != null) {
                 if (notesCursor.moveToFirst()) {
                     do {
-                        // Print note's last modified date
+                        // 输出便签最后修改日期
                         ps.println(String.format(getFormat(FORMAT_NOTE_DATE), DateFormat.format(
                                 mContext.getString(R.string.format_datetime_mdhm),
                                 notesCursor.getLong(NOTE_COLUMN_MODIFIED_DATE))));
-                        // Query data belong to this note
                         String noteId = notesCursor.getString(NOTE_COLUMN_ID);
-                        exportNoteToText(noteId, ps);
+                        exportNoteToText(noteId, ps); // 导出单条便签明细
                     } while (notesCursor.moveToNext());
                 }
                 notesCursor.close();
@@ -163,7 +204,10 @@ public class BackupUtils {
         }
 
         /**
-         * Export note identified by id to a print stream
+         * 导出单条便签的扩展数据明细（区分通话便签与普通文本便签）。
+         *
+         * @param noteId 便签主键 ID
+         * @param ps     目标输出打印流
          */
         private void exportNoteToText(String noteId, PrintStream ps) {
             Cursor dataCursor = mContext.getContentResolver().query(Notes.CONTENT_DATA_URI,
@@ -216,7 +260,9 @@ public class BackupUtils {
         }
 
         /**
-         * Note will be exported as text which is user readable
+         * 执行全量便签文本导出：先导出所有非回收站文件夹及其便签，再导出根目录散落便签。
+         *
+         * @return 导出结果状态码
          */
         public int exportToText() {
             if (!externalStorageAvailable()) {
@@ -283,7 +329,9 @@ public class BackupUtils {
         }
 
         /**
-         * Get a print stream pointed to the file {@generateExportedTextFile}
+         * 创建用于写入导出文本的文件输出流。
+         *
+         * @return 打开成功返回 {@link PrintStream}，失败返回 {@code null}
          */
         private PrintStream getExportToTextPrintStream() {
             File file = generateFileMountedOnSDcard(mContext, R.string.file_path,
@@ -310,7 +358,12 @@ public class BackupUtils {
     }
 
     /**
-     * Generate the text file to store imported data
+     * 在外部存储中生成按日期命名的导出文本文件（若目录或文件不存在则尝试创建）。
+     *
+     * @param context           Android 上下文
+     * @param filePathResId     相对路径字符串资源 ID
+     * @param fileNameFormatResId 文件名格式资源 ID
+     * @return 创建成功返回 {@link File}，异常时返回 {@code null}
      */
     private static File generateFileMountedOnSDcard(Context context, int filePathResId, int fileNameFormatResId) {
         StringBuilder sb = new StringBuilder();

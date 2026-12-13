@@ -30,14 +30,32 @@ import net.micode.notes.tool.DataUtils;
 import net.micode.notes.tool.ResourceParser.NoteItemBgResources;
 
 
+/**
+ * 便签主页列表单行自定义视图（UI 视图组件）。
+ * <p>
+ * 继承自 {@link LinearLayout}，加载 {@code note_item.xml}，根据传入的 {@link NoteItemData} 类型
+ *（通话记录文件夹、通话记录子项、普通文件夹或普通便签）渲染图标、标题、联系人、相对修改时间
+ * 及多选复选框，并按列表位置动态选择圆角/直角皮肤背景。
+ */
 public class NotesListItem extends LinearLayout {
+    /** 提醒闹钟或通话文件夹图标 */
     private ImageView mAlert;
+    /** 便签摘要或文件夹名称文本 */
     private TextView mTitle;
+    /** 相对修改时间文本 */
     private TextView mTime;
+    /** 通话便签联系人姓名文本 */
     private TextView mCallName;
+    /** 当前行绑定的数据模型 */
     private NoteItemData mItemData;
+    /** 多选模式复选框 */
     private CheckBox mCheckBox;
 
+    /**
+     * 构造方法：加载列表条目布局并缓存子控件引用。
+     *
+     * @param context Android 上下文
+     */
     public NotesListItem(Context context) {
         super(context);
         inflate(context, R.layout.note_item, this);
@@ -48,7 +66,16 @@ public class NotesListItem extends LinearLayout {
         mCheckBox = (CheckBox) findViewById(android.R.id.checkbox);
     }
 
+    /**
+     * 将 {@link NoteItemData} 数据绑定到条目 UI 控件，区分文件夹、通话便签与普通便签的显示布局。
+     *
+     * @param context    Android 上下文
+     * @param data       条目视图数据模型
+     * @param choiceMode 是否处于批量选择模式
+     * @param checked    当前行是否被勾选
+     */
     public void bind(Context context, NoteItemData data, boolean choiceMode, boolean checked) {
+        // 仅普通便签在多选模式下显示勾选框
         if (choiceMode && data.getType() == Notes.TYPE_NOTE) {
             mCheckBox.setVisibility(View.VISIBLE);
             mCheckBox.setChecked(checked);
@@ -57,6 +84,7 @@ public class NotesListItem extends LinearLayout {
         }
 
         mItemData = data;
+        /* 按条目类别分支渲染标题、图标与辅助字段 */
         if (data.getId() == Notes.ID_CALL_RECORD_FOLDER) {
             mCallName.setVisibility(View.GONE);
             mAlert.setVisibility(View.VISIBLE);
@@ -99,6 +127,11 @@ public class NotesListItem extends LinearLayout {
         setBackground(data);
     }
 
+    /**
+     * 根据条目类型（文件夹/便签）与在分组中的相对位置设置对应的列表背景资源。
+     *
+     * @param data 条目视图数据模型
+     */
     private void setBackground(NoteItemData data) {
         int id = data.getBgColorId();
         if (data.getType() == Notes.TYPE_NOTE) {
@@ -116,6 +149,11 @@ public class NotesListItem extends LinearLayout {
         }
     }
 
+    /**
+     * 获取当前视图绑定的条目数据模型。
+     *
+     * @return {@link NoteItemData} 实例
+     */
     public NoteItemData getItemData() {
         return mItemData;
     }

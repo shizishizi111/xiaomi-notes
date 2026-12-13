@@ -24,21 +24,51 @@ import net.micode.notes.data.Notes;
 import net.micode.notes.tool.ResourceParser;
 
 
+/**
+ * 4x4 尺寸桌面便签微件提供者。
+ * <p>
+ * 继承自 {@link NoteWidgetProvider}，绑定 {@code widget_4x} 布局与对应的 4x 背景资源，
+ * 可在桌面上展示更长篇幅的便签内容。
+ */
 public class NoteWidgetProvider_4x extends NoteWidgetProvider {
+    /**
+     * 桌面微件定期或广播触发更新时回调。
+     *
+     * @param context          Android 上下文
+     * @param appWidgetManager 微件管理器
+     * @param appWidgetIds     需刷新的微件 ID 列表
+     */
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
         super.update(context, appWidgetManager, appWidgetIds);
     }
 
+    /**
+     * 返回 4x4 微件布局资源 ID。
+     *
+     * @return {@link R.layout#widget_4x}
+     */
+    @Override
     protected int getLayoutId() {
         return R.layout.widget_4x;
     }
 
+    /**
+     * 根据背景颜色索引返回 4x4 微件对应的背景图资源。
+     *
+     * @param bgId 颜色索引 ID
+     * @return 背景图 Drawable 资源 ID
+     */
     @Override
     protected int getBgResourceId(int bgId) {
         return ResourceParser.WidgetBgResources.getWidget4xBgResource(bgId);
     }
 
+    /**
+     * 返回 4x4 微件类型常量。
+     *
+     * @return {@link Notes#TYPE_WIDGET_4X}
+     */
     @Override
     protected int getWidgetType() {
         return Notes.TYPE_WIDGET_4X;

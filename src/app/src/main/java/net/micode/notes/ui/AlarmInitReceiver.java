@@ -28,19 +28,35 @@ import net.micode.notes.data.Notes;
 import net.micode.notes.data.Notes.NoteColumns;
 
 
+/**
+ * 开机广播接收器（用于恢复便签定时提醒）。
+ * <p>
+ * 监听系统 {@code BOOT_COMPLETED} 广播，在设备重启后从本地数据库查询所有尚未触发的未来提醒便签，
+ * 并逐一通过 {@link AlarmManager} 重新注册到系统闹钟服务中。
+ */
 public class AlarmInitReceiver extends BroadcastReceiver {
 
+    /** 查询未过期提醒记录的列投影 */
     private static final String [] PROJECTION = new String [] {
         NoteColumns.ID,
         NoteColumns.ALERTED_DATE
     };
 
+    /** 投影列索引：便签 ID */
     private static final int COLUMN_ID                = 0;
+    /** 投影列索引：提醒时间戳 */
     private static final int COLUMN_ALERTED_DATE      = 1;
 
+    /**
+     * 接收到开机完成广播后查询数据库并重建所有有效提醒闹钟。
+     *
+     * @param context 广播上下文
+     * @param intent  接收到的广播 Intent
+     */
     @Override
     public void onReceive(Context context, Intent intent) {
         long currentDate = System.currentTimeMillis();
+        // 仅筛选提醒时间晚于当前时刻的普通便签
         Cursor c = context.getContentResolver().query(Notes.CONTENT_NOTE_URI,
                 PROJECTION,
                 NoteColumns.ALERTED_DATE + ">? AND " + NoteColumns.TYPE + "=" + Notes.TYPE_NOTE,

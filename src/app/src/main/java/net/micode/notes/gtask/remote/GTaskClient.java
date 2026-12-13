@@ -61,35 +61,58 @@ import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 
 
+/**
+ * Google Tasks 远程 HTTP 通信客户端（网络客户端单例）。
+ * <p>
+ * 负责通过 Android {@link AccountManager} 获取 Google 账号 OAuth Token、登录 Google Tasks 会话、
+ * 解析客户端版本号 {@code mClientVersion}，并封装任务的查询、创建、批量更新、移动与删除等 JSON 协议请求。
+ */
 public class GTaskClient {
+    /** 日志标签 */
     private static final String TAG = GTaskClient.class.getSimpleName();
 
+    /** Google Tasks 根地址 */
     private static final String GTASK_URL = "https://mail.google.com/tasks/";
 
+    /** 拉取页面与初始化数据的 GET 接口地址 */
     private static final String GTASK_GET_URL = "https://mail.google.com/tasks/ig";
 
+    /** 提交批量 JSON 操作的 POST 接口地址 */
     private static final String GTASK_POST_URL = "https://mail.google.com/tasks/r/ig";
 
+    /** 客户端单例引用 */
     private static GTaskClient mInstance = null;
 
+    /** Apache HTTP 客户端（携带 CookieStore 维持会话） */
     private DefaultHttpClient mHttpClient;
 
+    /** 当前实际使用的 GET 地址（支持自定义企业域名） */
     private String mGetUrl;
 
+    /** 当前实际使用的 POST 地址 */
     private String mPostUrl;
 
+    /** 从服务端初始化脚本解析得到的客户端版本号 */
     private long mClientVersion;
 
+    /** 当前会话是否已登录 */
     private boolean mLoggedin;
 
+    /** 上次登录时间戳（用于 5 分钟 Cookie 过期检测） */
     private long mLastLoginTime;
 
+    /** 递增的请求动作编号 */
     private int mActionId;
 
+    /** 当前绑定同步的 Google 账号 */
     private Account mAccount;
 
+    /** 批量更新队列（最多累积 10 条后自动刷新提交） */
     private JSONArray mUpdateArray;
 
+    /**
+     * 私有构造方法，初始化默认连接状态与 URL。
+     */
     private GTaskClient() {
         mHttpClient = null;
         mGetUrl = GTASK_GET_URL;
@@ -102,6 +125,11 @@ public class GTaskClient {
         mUpdateArray = null;
     }
 
+    /**
+     * 获取 {@link GTaskClient} 线程安全单例。
+     *
+     * @return 客户端单例
+     */
     public static synchronized GTaskClient getInstance() {
         if (mInstance == null) {
             mInstance = new GTaskClient();
@@ -109,6 +137,12 @@ public class GTaskClient {
         return mInstance;
     }
 
+    /**
+     * 登录 Google Tasks 服务（含 5 分钟会话过期重登、账号切换重登以及 Google Apps 自定义域名适配）。
+     *
+     * @param activity 用于弹出账号授权界面的宿主 Activity
+     * @return 登录成功返回 {@code true}，失败返回 {@code false}
+     */
     public boolean login(Activity activity) {
         // we suppose that the cookie would expire after 5 minutes
         // then we need to re-login
@@ -164,6 +198,13 @@ public class GTaskClient {
         return true;
     }
 
+    /**
+     * 通过系统 {@link AccountManager} 获取指定 Google 账号的认证令牌，支持强制失效旧令牌后重试。
+     *
+     * @param activity        宿主 Activity
+     * @param invalidateToken 是否作废旧 Token 并重新请求
+     * @return 授权 Token 字符串，失败返回 {@code null}
+     */
     private String loginGoogleAccount(Activity activity, boolean invalidateToken) {
         String authToken;
         AccountManager accountManager = AccountManager.get(activity);
@@ -207,6 +248,13 @@ public class GTaskClient {
         return authToken;
     }
 
+    /**
+     * 尝试使用指定 AuthToken 登录 Google Tasks；若初次失败则刷新 Token 后重试一次。
+     *
+     * @param activity  宿主 Activity
+     * @param authToken Google 认证令牌
+     * @return 登录成功返回 {@code true}
+     */
     private boolean tryToLoginGtask(Activity activity, String authToken) {
         if (!loginGtask(authToken)) {
             // maybe the auth token is out of date, now let's invalidate the
@@ -225,6 +273,12 @@ public class GTaskClient {
         return true;
     }
 
+    /**
+     * 发起登录 GET 请求获取 GTL 会话 Cookie，并从响应 HTML 的 {@code _setup(...)} 脚本中提取版本号。
+     *
+     * @param authToken Google 认证令牌
+     * @return 登录及解析成功返回 {@code true}
+     */
     private boolean loginGtask(String authToken) {
         int timeoutConnection = 10000;
         int timeoutSocket = 15000;
@@ -280,10 +334,20 @@ public class GTaskClient {
         return true;
     }
 
+    /**
+     * 生成下一个递增请求动作编号。
+     *
+     * @return 动作编号
+     */
     private int getActionId() {
         return mActionId++;
     }
 
+    /**
+     * 构造带标准表单请求头与 {@code AT=1} 防跨站标识的 {@link HttpPost} 对象。
+     *
+     * @return 配置完毕的 POST 请求
+     */
     private HttpPost createHttpPost() {
         HttpPost httpPost = new HttpPost(mPostUrl);
         httpPost.setHeader("Content-Type", "application/x-www-form-urlencoded;charset=utf-8");
@@ -291,6 +355,13 @@ public class GTaskClient {
         return httpPost;
     }
 
+    /**
+     * 读取 HTTP 响应体文本，自动识别并解压 {@code gzip} 或 {@code deflate} 压缩流。
+     *
+     * @param entity HTTP 响应实体
+     * @return 解压并拼接后的响应字符串
+     * @throws IOException 流读取异常
+     */
     private String getResponseContent(HttpEntity entity) throws IOException {
         String contentEncoding = null;
         if (entity.getContentEncoding() != null) {
@@ -323,6 +394,13 @@ public class GTaskClient {
         }
     }
 
+    /**
+     * 将请求 JSON 包装为表单参数 {@code r} 提交至远端并解析 JSON 响应。
+     *
+     * @param js 请求负载 JSON
+     * @return 服务端返回的 JSON 对象
+     * @throws NetworkFailureException 网络通信失败时抛出
+     */
     private JSONObject postRequest(JSONObject js) throws NetworkFailureException {
         if (!mLoggedin) {
             Log.e(TAG, "please login first");
@@ -360,6 +438,12 @@ public class GTaskClient {
         }
     }
 
+    /**
+     * 在远端创建新任务并将服务器分配的 {@code new_id} 回填至任务对象。
+     *
+     * @param task 待创建的任务节点
+     * @throws NetworkFailureException 网络异常
+     */
     public void createTask(Task task) throws NetworkFailureException {
         commitUpdate();
         try {
@@ -386,6 +470,12 @@ public class GTaskClient {
         }
     }
 
+    /**
+     * 在远端创建新任务列表（对应本地文件夹）并回填远程 GID。
+     *
+     * @param tasklist 待创建的任务列表节点
+     * @throws NetworkFailureException 网络异常
+     */
     public void createTaskList(TaskList tasklist) throws NetworkFailureException {
         commitUpdate();
         try {
@@ -412,6 +502,11 @@ public class GTaskClient {
         }
     }
 
+    /**
+     * 立即提交更新缓冲区 {@link #mUpdateArray} 中暂存的批量节点更新请求。
+     *
+     * @throws NetworkFailureException 网络异常
+     */
     public void commitUpdate() throws NetworkFailureException {
         if (mUpdateArray != null) {
             try {
@@ -433,6 +528,12 @@ public class GTaskClient {
         }
     }
 
+    /**
+     * 将节点更新操作加入批量队列；当队列长度超过 10 条时自动触发一次提交以避免单次包过大。
+     *
+     * @param node 待更新的节点（任务或列表）
+     * @throws NetworkFailureException 网络异常
+     */
     public void addUpdateNode(Node node) throws NetworkFailureException {
         if (node != null) {
             // too many update items may result in an error
@@ -447,6 +548,14 @@ public class GTaskClient {
         }
     }
 
+    /**
+     * 在同一列表内调整任务顺序或将任务跨列表移动到目标文件夹。
+     *
+     * @param task      待移动任务
+     * @param preParent 原所属列表
+     * @param curParent 目标列表
+     * @throws NetworkFailureException 网络异常
+     */
     public void moveTask(Task task, TaskList preParent, TaskList curParent)
             throws NetworkFailureException {
         commitUpdate();
@@ -486,6 +595,12 @@ public class GTaskClient {
         }
     }
 
+    /**
+     * 标记远端节点为已删除状态并立即提交删除请求。
+     *
+     * @param node 待删除节点
+     * @throws NetworkFailureException 网络异常
+     */
     public void deleteNode(Node node) throws NetworkFailureException {
         commitUpdate();
         try {
@@ -509,6 +624,12 @@ public class GTaskClient {
         }
     }
 
+    /**
+     * 从远端拉取当前账号下的全部分组（任务列表）清单。
+     *
+     * @return 任务列表 JSON 数组
+     * @throws NetworkFailureException 网络异常
+     */
     public JSONArray getTaskLists() throws NetworkFailureException {
         if (!mLoggedin) {
             Log.e(TAG, "please login first");
@@ -547,6 +668,13 @@ public class GTaskClient {
         }
     }
 
+    /**
+     * 拉取指定列表 GID 下未删除的全部任务明细。
+     *
+     * @param listGid 任务列表 GID
+     * @return 任务 JSON 数组
+     * @throws NetworkFailureException 网络异常
+     */
     public JSONArray getTaskList(String listGid) throws NetworkFailureException {
         commitUpdate();
         try {
@@ -575,10 +703,12 @@ public class GTaskClient {
         }
     }
 
+    /** 获取当前已认证的 Google 同步账号 */
     public Account getSyncAccount() {
         return mAccount;
     }
 
+    /** 清空待提交的批量更新队列 */
     public void resetUpdateArray() {
         mUpdateArray = null;
     }

@@ -48,45 +48,75 @@ import java.util.Iterator;
 import java.util.Map;
 
 
+/**
+ * Google Tasks 双向同步总控管理器（远程同步核心引擎）。
+ * <p>
+ * 采用单例模式协调本地 SQLite 数据库与远端 Google Tasks 服务器之间的全流程同步：
+ * 登录鉴权 → 拉取远端列表与元数据（{@link #initGTaskList()}） →
+ * 清理本地回收站对应远端项 → 同步系统及用户文件夹（{@link #syncFolder()}） →
+ * 遍历并对比本地与远端便签执行增删改同步（{@link #doContentSync}） → 刷新本地同步点时间戳。
+ */
 public class GTaskManager {
+    /** 日志标签 */
     private static final String TAG = GTaskManager.class.getSimpleName();
 
+    /** 同步状态：全部成功 */
     public static final int STATE_SUCCESS = 0;
 
+    /** 同步状态：网络错误 */
     public static final int STATE_NETWORK_ERROR = 1;
 
+    /** 同步状态：内部解析或数据错误 */
     public static final int STATE_INTERNAL_ERROR = 2;
 
+    /** 同步状态：已有同步任务正在执行 */
     public static final int STATE_SYNC_IN_PROGRESS = 3;
 
+    /** 同步状态：已被用户取消 */
     public static final int STATE_SYNC_CANCELLED = 4;
 
+    /** 单例实例 */
     private static GTaskManager mInstance = null;
 
+    /** 用于 OAuth 认证弹窗的宿主 Activity */
     private Activity mActivity;
 
+    /** 同步运行上下文 */
     private Context mContext;
 
+    /** 本地 ContentResolver */
     private ContentResolver mContentResolver;
 
+    /** 当前是否正在同步 */
     private boolean mSyncing;
 
+    /** 用户是否发起了取消标志 */
     private boolean mCancelled;
 
+    /** 远端 GID 到 TaskList 的映射表 */
     private HashMap<String, TaskList> mGTaskListHashMap;
 
+    /** 尚未匹配的远端节点集合（同步过程逐步消费，剩余项即为需拉取到本地的新增项） */
     private HashMap<String, Node> mGTaskHashMap;
 
+    /** 远端任务 GID 到对应 MetaData 节点的映射表 */
     private HashMap<String, MetaData> mMetaHashMap;
 
+    /** 专门用于存放同步元数据的远端隐藏列表 */
     private TaskList mMetaList;
 
+    /** 本次同步待物理清理的本地数据库记录 ID 集合 */
     private HashSet<Long> mLocalDeleteIdMap;
 
+    /** 远端 GID 到本地数据库主键 NID 的双向映射 */
     private HashMap<String, Long> mGidToNid;
 
+    /** 本地数据库主键 NID 到远端 GID 的双向映射 */
     private HashMap<Long, String> mNidToGid;
 
+    /**
+     * 私有构造方法，初始化同步状态与各映射缓存容器。
+     */
     private GTaskManager() {
         mSyncing = false;
         mCancelled = false;
@@ -99,6 +129,11 @@ public class GTaskManager {
         mNidToGid = new HashMap<Long, String>();
     }
 
+    /**
+     * 获取 {@link GTaskManager} 线程安全单例。
+     *
+     * @return 管理器单例
+     */
     public static synchronized GTaskManager getInstance() {
         if (mInstance == null) {
             mInstance = new GTaskManager();
@@ -106,11 +141,22 @@ public class GTaskManager {
         return mInstance;
     }
 
+    /**
+     * 设置用于申请账号授权 Token 的 Activity 上下文。
+     *
+     * @param activity 宿主 Activity
+     */
     public synchronized void setActivityContext(Activity activity) {
-        // used for getting authtoken
         mActivity = activity;
     }
 
+    /**
+     * 执行一次完整的双向同步流程（由后台任务 {@link GTaskASyncTask} 调用）。
+     *
+     * @param context   运行上下文
+     * @param asyncTask 异步任务实例，用于实时发布进度提示
+     * @return 同步结果状态码（{@code STATE_*}）
+     */
     public int sync(Context context, GTaskASyncTask asyncTask) {
         if (mSyncing) {
             Log.d(TAG, "Sync is in progress");
@@ -168,6 +214,12 @@ public class GTaskManager {
         return mCancelled ? STATE_SYNC_CANCELLED : STATE_SUCCESS;
     }
 
+    /**
+     * 初始化远端数据视图：先定位或创建 {@code [MIUI_Notes]METADATA} 元数据列表并加载全量元数据，
+     * 再加载所有 MIUI 前缀任务列表及其子任务到内存哈希表。
+     *
+     * @throws NetworkFailureException 网络异常
+     */
     private void initGTaskList() throws NetworkFailureException {
         if (mCancelled)
             return;
@@ -247,6 +299,12 @@ public class GTaskManager {
         }
     }
 
+    /**
+     * 执行正文同步主流程：处理回收站删除项 → 同步文件夹 → 比对本地现存便签 → 拉取远端新增便签 →
+     * 清理本地回收站记录 → 刷新同步时间戳。
+     *
+     * @throws NetworkFailureException 网络异常
+     */
     private void syncContent() throws NetworkFailureException {
         int syncType;
         Cursor c = null;
@@ -351,6 +409,11 @@ public class GTaskManager {
 
     }
 
+    /**
+     * 同步系统文件夹（根文件夹、通话记录文件夹）以及所有用户自建文件夹的增删改。
+     *
+     * @throws NetworkFailureException 网络异常
+     */
     private void syncFolder() throws NetworkFailureException {
         Cursor c = null;
         String gid;
@@ -476,6 +539,14 @@ public class GTaskManager {
             GTaskClient.getInstance().commitUpdate();
     }
 
+    /**
+     * 根据动作枚举分发具体的节点同步处理操作。
+     *
+     * @param syncType 同步动作类型（见 {@link Node}）
+     * @param node     远端节点对象
+     * @param c        本地数据库游标（远端新增时可为 {@code null}）
+     * @throws NetworkFailureException 网络异常
+     */
     private void doContentSync(int syncType, Node node, Cursor c) throws NetworkFailureException {
         if (mCancelled) {
             return;
@@ -522,6 +593,12 @@ public class GTaskManager {
         }
     }
 
+    /**
+     * 将远端新增的文件夹或任务拉取并写入本地数据库，解决潜在主键冲突后更新 GID-NID 映射。
+     *
+     * @param node 远端节点
+     * @throws NetworkFailureException 网络异常
+     */
     private void addLocalNode(Node node) throws NetworkFailureException {
         if (mCancelled) {
             return;
@@ -596,6 +673,13 @@ public class GTaskManager {
         updateRemoteMeta(node.getGid(), sqlNote);
     }
 
+    /**
+     * 使用远端节点最新内容覆写更新本地数据库中的对应便签或文件夹。
+     *
+     * @param node 远端节点
+     * @param c    本地记录游标
+     * @throws NetworkFailureException 网络异常
+     */
     private void updateLocalNode(Node node, Cursor c) throws NetworkFailureException {
         if (mCancelled) {
             return;
@@ -619,6 +703,13 @@ public class GTaskManager {
         updateRemoteMeta(node.getGid(), sqlNote);
     }
 
+    /**
+     * 将本地新增的便签或文件夹推送到远端 Google Tasks，并回填分配的 GID 与元数据。
+     *
+     * @param node 远端节点（此处为 {@code null}）
+     * @param c    本地记录游标
+     * @throws NetworkFailureException 网络异常
+     */
     private void addRemoteNode(Node node, Cursor c) throws NetworkFailureException {
         if (mCancelled) {
             return;
@@ -692,6 +783,13 @@ public class GTaskManager {
         mNidToGid.put(sqlNote.getId(), n.getGid());
     }
 
+    /**
+     * 将本地已修改的便签或文件夹同步更新至远端（若所属文件夹变动则同时发起任务移动请求）。
+     *
+     * @param node 远端节点
+     * @param c    本地记录游标
+     * @throws NetworkFailureException 网络异常
+     */
     private void updateRemoteNode(Node node, Cursor c) throws NetworkFailureException {
         if (mCancelled) {
             return;
@@ -730,6 +828,13 @@ public class GTaskManager {
         sqlNote.commit(true);
     }
 
+    /**
+     * 创建或更新指定便签在远端元数据列表中的 {@link MetaData} 记录。
+     *
+     * @param gid     远程任务 GID
+     * @param sqlNote 对应的本地便签实体
+     * @throws NetworkFailureException 网络异常
+     */
     private void updateRemoteMeta(String gid, SqlNote sqlNote) throws NetworkFailureException {
         if (sqlNote != null && sqlNote.isNoteType()) {
             MetaData metaData = mMetaHashMap.get(gid);
@@ -746,6 +851,11 @@ public class GTaskManager {
         }
     }
 
+    /**
+     * 同步完成后重新拉取远端最新修改时间戳，刷新本地所有记录的 {@code sync_id} 字段作为下次同步基线。
+     *
+     * @throws NetworkFailureException 网络异常
+     */
     private void refreshLocalSyncId() throws NetworkFailureException {
         if (mCancelled) {
             return;
@@ -790,10 +900,18 @@ public class GTaskManager {
         }
     }
 
+    /**
+     * 获取当前同步所使用的 Google 账号名称。
+     *
+     * @return 账号邮箱名
+     */
     public String getSyncAccount() {
         return GTaskClient.getInstance().getSyncAccount().name;
     }
 
+    /**
+     * 置位取消标志以中止正在执行的同步流程。
+     */
     public void cancelSync() {
         mCancelled = true;
     }

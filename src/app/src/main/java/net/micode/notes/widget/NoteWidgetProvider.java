@@ -32,23 +32,41 @@ import net.micode.notes.tool.ResourceParser;
 import net.micode.notes.ui.NoteEditActivity;
 import net.micode.notes.ui.NotesListActivity;
 
+/**
+ * 桌面便签微件（AppWidget）抽象基类。
+ * <p>
+ * 负责根据桌面微件 ID 查询关联的便签内容与背景颜色，构建 {@link RemoteViews} 并绑定点击跳转的
+ * {@link PendingIntent}；当微件从桌面移除时清理数据库中对应的 {@link NoteColumns#WIDGET_ID} 绑定。
+ * 具体尺寸的微件由子类 {@link NoteWidgetProvider_2x} 与 {@link NoteWidgetProvider_4x} 实现。
+ */
 public abstract class NoteWidgetProvider extends AppWidgetProvider {
+    /** 查询微件关联便签所需的列投影 */
     public static final String [] PROJECTION = new String [] {
         NoteColumns.ID,
         NoteColumns.BG_COLOR_ID,
         NoteColumns.SNIPPET
     };
 
+    /** 投影列索引：便签 ID */
     public static final int COLUMN_ID           = 0;
+    /** 投影列索引：背景色 ID */
     public static final int COLUMN_BG_COLOR_ID  = 1;
+    /** 投影列索引：便签文本摘要 */
     public static final int COLUMN_SNIPPET      = 2;
 
+    /** 日志标签 */
     private static final String TAG = "NoteWidgetProvider";
 
+    /**
+     * 当一个或多个桌面微件被用户移除时调用，清除对应便签记录中的微件绑定 ID。
+     *
+     * @param context      Android 上下文
+     * @param appWidgetIds 被移除的微件 ID 数组
+     */
     @Override
     public void onDeleted(Context context, int[] appWidgetIds) {
         ContentValues values = new ContentValues();
-        values.put(NoteColumns.WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+        values.put(NoteColumns.WIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID); // 重置为无效微件 ID
         for (int i = 0; i < appWidgetIds.length; i++) {
             context.getContentResolver().update(Notes.CONTENT_NOTE_URI,
                     values,
@@ -57,6 +75,13 @@ public abstract class NoteWidgetProvider extends AppWidgetProvider {
         }
     }
 
+    /**
+     * 查询绑定到指定微件 ID 且不在回收站中的便签信息。
+     *
+     * @param context  Android 上下文
+     * @param widgetId 桌面微件 ID
+     * @return 匹配的便签游标
+     */
     private Cursor getNoteWidgetInfo(Context context, int widgetId) {
         return context.getContentResolver().query(Notes.CONTENT_NOTE_URI,
                 PROJECTION,
@@ -65,12 +90,28 @@ public abstract class NoteWidgetProvider extends AppWidgetProvider {
                 null);
     }
 
+    /**
+     * 刷新指定微件数组（默认非隐私访客模式）。
+     *
+     * @param context          Android 上下文
+     * @param appWidgetManager 桌面微件管理器
+     * @param appWidgetIds     待刷新的微件 ID 数组
+     */
     protected void update(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
         update(context, appWidgetManager, appWidgetIds, false);
     }
 
+    /**
+     * 核心微件刷新逻辑：读取绑定便签内容、设置微件背景图并绑定点击事件。
+     *
+     * @param context          Android 上下文
+     * @param appWidgetManager 桌面微件管理器
+     * @param appWidgetIds     待刷新的微件 ID 数组
+     * @param privacyMode      是否处于隐私访问模式（隐私模式下隐藏正文内容）
+     */
     private void update(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds,
             boolean privacyMode) {
+        /* 逐个遍历有效微件 ID 并构建远程视图 */
         for (int i = 0; i < appWidgetIds.length; i++) {
             if (appWidgetIds[i] != AppWidgetManager.INVALID_APPWIDGET_ID) {
                 int bgId = ResourceParser.getDefaultBgId(context);
@@ -80,6 +121,7 @@ public abstract class NoteWidgetProvider extends AppWidgetProvider {
                 intent.putExtra(Notes.INTENT_EXTRA_WIDGET_ID, appWidgetIds[i]);
                 intent.putExtra(Notes.INTENT_EXTRA_WIDGET_TYPE, getWidgetType());
 
+                // 查询该微件绑定的便签摘要与背景色
                 Cursor c = getNoteWidgetInfo(context, appWidgetIds[i]);
                 if (c != null && c.moveToFirst()) {
                     if (c.getCount() > 1) {
@@ -92,20 +134,20 @@ public abstract class NoteWidgetProvider extends AppWidgetProvider {
                     intent.putExtra(Intent.EXTRA_UID, c.getLong(COLUMN_ID));
                     intent.setAction(Intent.ACTION_VIEW);
                 } else {
+                    // 未绑定具体便签时，点击进入新建便签流程
                     snippet = context.getResources().getString(R.string.widget_havenot_content);
                     intent.setAction(Intent.ACTION_INSERT_OR_EDIT);
                 }
 
                 if (c != null) {
-                    c.close();
+                    c.close(); // 确保释放查询游标
                 }
 
                 RemoteViews rv = new RemoteViews(context.getPackageName(), getLayoutId());
                 rv.setImageViewResource(R.id.widget_bg_image, getBgResourceId(bgId));
                 intent.putExtra(Notes.INTENT_EXTRA_BACKGROUND_ID, bgId);
-                /**
-                 * Generate the pending intent to start host for the widget
-                 */
+
+                /* 根据隐私模式决定微件显示文本及点击跳转目标 */
                 PendingIntent pendingIntent = null;
                 if (privacyMode) {
                     rv.setTextViewText(R.id.widget_text,
@@ -124,9 +166,25 @@ public abstract class NoteWidgetProvider extends AppWidgetProvider {
         }
     }
 
+    /**
+     * 获取指定背景颜色 ID 对应的微件背景图片资源。
+     *
+     * @param bgId 背景颜色 ID
+     * @return 资源 ID
+     */
     protected abstract int getBgResourceId(int bgId);
 
+    /**
+     * 获取当前微件尺寸对应的布局文件资源 ID。
+     *
+     * @return 布局资源 ID
+     */
     protected abstract int getLayoutId();
 
+    /**
+     * 获取当前微件的类型标识（如 {@link Notes#TYPE_WIDGET_2X}）。
+     *
+     * @return 微件类型常量
+     */
     protected abstract int getWidgetType();
 }

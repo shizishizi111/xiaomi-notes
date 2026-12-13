@@ -27,21 +27,38 @@ import net.micode.notes.data.Notes.DataConstants;
 import net.micode.notes.data.Notes.NoteColumns;
 
 
+/**
+ * 小米便签本地 SQLite 数据库辅助类（数据访问层）。
+ * <p>
+ * 采用单例模式管理数据库 {@code note.db}（当前版本为 4）的创建与版本迁移，
+ * 负责创建 {@code note} 主表、{@code data} 扩展数据表、索引及全部 SQLite 触发器
+ * （实现文件夹计数自动维护、正文摘要同步以及级联删除）。
+ */
 public class NotesDatabaseHelper extends SQLiteOpenHelper {
+    /** 本地数据库文件名 */
     private static final String DB_NAME = "note.db";
 
+    /** 当前数据库结构版本号 */
     private static final int DB_VERSION = 4;
 
+    /**
+     * 数据库表名常量定义。
+     */
     public interface TABLE {
+        /** 便签与文件夹主表 */
         public static final String NOTE = "note";
 
+        /** 便签详细数据扩展表 */
         public static final String DATA = "data";
     }
 
+    /** 日志标签 */
     private static final String TAG = "NotesDatabaseHelper";
 
+    /** 单例实例引用 */
     private static NotesDatabaseHelper mInstance;
 
+    /** 创建 {@code note} 主表的 DDL 语句 */
     private static final String CREATE_NOTE_TABLE_SQL =
         "CREATE TABLE " + TABLE.NOTE + "(" +
             NoteColumns.ID + " INTEGER PRIMARY KEY," +
@@ -63,6 +80,7 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
             NoteColumns.VERSION + " INTEGER NOT NULL DEFAULT 0" +
         ")";
 
+    /** 创建 {@code data} 表的 DDL 语句 */
     private static final String CREATE_DATA_TABLE_SQL =
         "CREATE TABLE " + TABLE.DATA + "(" +
             DataColumns.ID + " INTEGER PRIMARY KEY," +
@@ -78,6 +96,7 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
             DataColumns.DATA5 + " TEXT NOT NULL DEFAULT ''" +
         ")";
 
+    /** 为 {@code data.note_id} 建立索引以加速按便签 ID 查询 */
     private static final String CREATE_DATA_NOTE_ID_INDEX_SQL =
         "CREATE INDEX IF NOT EXISTS note_id_index ON " +
         TABLE.DATA + "(" + DataColumns.NOTE_ID + ");";
@@ -206,17 +225,32 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         "  WHERE " + NoteColumns.PARENT_ID + "=old." + NoteColumns.ID + ";" +
         " END";
 
+    /**
+     * 构造方法，初始化 SQLiteOpenHelper。
+     *
+     * @param context Android 上下文
+     */
     public NotesDatabaseHelper(Context context) {
         super(context, DB_NAME, null, DB_VERSION);
     }
 
+    /**
+     * 创建 {@code note} 表、关联触发器及系统内置文件夹记录。
+     *
+     * @param db 可写 SQLite 数据库实例
+     */
     public void createNoteTable(SQLiteDatabase db) {
         db.execSQL(CREATE_NOTE_TABLE_SQL);
-        reCreateNoteTableTriggers(db);
-        createSystemFolder(db);
+        reCreateNoteTableTriggers(db); // 建立文件夹计数与级联删除触发器
+        createSystemFolder(db); // 插入系统默认文件夹
         Log.d(TAG, "note table has been created");
     }
 
+    /**
+     * 重建 {@code note} 表上的所有 SQLite 触发器，确保升级后触发器定义保持最新。
+     *
+     * @param db 可写 SQLite 数据库实例
+     */
     private void reCreateNoteTableTriggers(SQLiteDatabase db) {
         db.execSQL("DROP TRIGGER IF EXISTS increase_folder_count_on_update");
         db.execSQL("DROP TRIGGER IF EXISTS decrease_folder_count_on_update");
@@ -235,6 +269,11 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         db.execSQL(FOLDER_MOVE_NOTES_ON_TRASH_TRIGGER);
     }
 
+    /**
+     * 初始化系统保留文件夹（通话记录、根目录、临时目录、回收站）。
+     *
+     * @param db 可写 SQLite 数据库实例
+     */
     private void createSystemFolder(SQLiteDatabase db) {
         ContentValues values = new ContentValues();
 
@@ -270,13 +309,23 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         db.insert(TABLE.NOTE, null, values);
     }
 
+    /**
+     * 创建 {@code data} 表、触发器及 {@code note_id} 索引。
+     *
+     * @param db 可写 SQLite 数据库实例
+     */
     public void createDataTable(SQLiteDatabase db) {
         db.execSQL(CREATE_DATA_TABLE_SQL);
-        reCreateDataTableTriggers(db);
+        reCreateDataTableTriggers(db); // 建立正文同步到 snippet 的触发器
         db.execSQL(CREATE_DATA_NOTE_ID_INDEX_SQL);
         Log.d(TAG, "data table has been created");
     }
 
+    /**
+     * 重建 {@code data} 表触发器，维护 {@code note.snippet} 与 {@code data.content} 的一致性。
+     *
+     * @param db 可写 SQLite 数据库实例
+     */
     private void reCreateDataTableTriggers(SQLiteDatabase db) {
         db.execSQL("DROP TRIGGER IF EXISTS update_note_content_on_insert");
         db.execSQL("DROP TRIGGER IF EXISTS update_note_content_on_update");
@@ -287,6 +336,12 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         db.execSQL(DATA_UPDATE_NOTE_CONTENT_ON_DELETE_TRIGGER);
     }
 
+    /**
+     * 获取线程安全的 {@link NotesDatabaseHelper} 单例。
+     *
+     * @param context Android 上下文
+     * @return 数据库辅助类单例
+     */
     static synchronized NotesDatabaseHelper getInstance(Context context) {
         if (mInstance == null) {
             mInstance = new NotesDatabaseHelper(context);
@@ -294,20 +349,33 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         return mInstance;
     }
 
+    /**
+     * 首次创建数据库时初始化两张核心表。
+     *
+     * @param db 新创建的数据库实例
+     */
     @Override
     public void onCreate(SQLiteDatabase db) {
         createNoteTable(db);
         createDataTable(db);
     }
 
+    /**
+     * 数据库版本升级回调，按顺序逐级执行 v1→v2→v3→v4 的结构迁移。
+     *
+     * @param db         数据库实例
+     * @param oldVersion 旧版本号
+     * @param newVersion 目标版本号
+     */
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         boolean reCreateTriggers = false;
         boolean skipV2 = false;
 
+        /* v1 升级到 v2 时会重建全表并直接包含 v3 结构，因此跳过单独的 v2->v3 步骤 */
         if (oldVersion == 1) {
             upgradeToV2(db);
-            skipV2 = true; // this upgrade including the upgrade from v2 to v3
+            skipV2 = true; // 该次重建已包含 v2 到 v3 的变更
             oldVersion++;
         }
 
@@ -327,12 +395,18 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
             reCreateDataTableTriggers(db);
         }
 
+        // 若最终版本未达到预期，抛出异常阻止不一致状态继续运行
         if (oldVersion != newVersion) {
             throw new IllegalStateException("Upgrade notes database to version " + newVersion
                     + "fails");
         }
     }
 
+    /**
+     * 从 v1 升级至 v2（清表后按最新表结构重建）。
+     *
+     * @param db 数据库实例
+     */
     private void upgradeToV2(SQLiteDatabase db) {
         db.execSQL("DROP TABLE IF EXISTS " + TABLE.NOTE);
         db.execSQL("DROP TABLE IF EXISTS " + TABLE.DATA);
@@ -340,21 +414,31 @@ public class NotesDatabaseHelper extends SQLiteOpenHelper {
         createDataTable(db);
     }
 
+    /**
+     * 从 v2 升级至 v3：清理废弃触发器、增加 {@code gtask_id} 列并创建回收站系统文件夹。
+     *
+     * @param db 数据库实例
+     */
     private void upgradeToV3(SQLiteDatabase db) {
-        // drop unused triggers
+        // 删除不再使用的旧触发器
         db.execSQL("DROP TRIGGER IF EXISTS update_note_modified_date_on_insert");
         db.execSQL("DROP TRIGGER IF EXISTS update_note_modified_date_on_delete");
         db.execSQL("DROP TRIGGER IF EXISTS update_note_modified_date_on_update");
-        // add a column for gtask id
+        // 增加 Google Tasks 同步 ID 字段
         db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.GTASK_ID
                 + " TEXT NOT NULL DEFAULT ''");
-        // add a trash system folder
+        // 插入回收站系统文件夹
         ContentValues values = new ContentValues();
         values.put(NoteColumns.ID, Notes.ID_TRASH_FOLER);
         values.put(NoteColumns.TYPE, Notes.TYPE_SYSTEM);
         db.insert(TABLE.NOTE, null, values);
     }
 
+    /**
+     * 从 v3 升级至 v4：新增 {@code version} 乐观锁/同步版本号列。
+     *
+     * @param db 数据库实例
+     */
     private void upgradeToV4(SQLiteDatabase db) {
         db.execSQL("ALTER TABLE " + TABLE.NOTE + " ADD COLUMN " + NoteColumns.VERSION
                 + " INTEGER NOT NULL DEFAULT 0");

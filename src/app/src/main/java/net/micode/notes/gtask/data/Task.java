@@ -32,19 +32,35 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 
+/**
+ * Google Tasks 任务节点实体类（同步模型层）。
+ * <p>
+ * 继承自 {@link Node}，映射一条具体便签与 Google Tasks 中的一个 Task：
+ * 维护完成状态、任务备注、关联元数据 {@link #mMetaInfo}、所属列表 {@link #mParent} 及前驱兄弟节点
+ * {@link #mPriorSibling}，并实现同步指令 JSON 生成与双向冲突检测逻辑。
+ */
 public class Task extends Node {
+    /** 日志标签 */
     private static final String TAG = Task.class.getSimpleName();
 
+    /** 任务是否已完成 */
     private boolean mCompleted;
 
+    /** 远端任务备注字段 */
     private String mNotes;
 
+    /** 从隐藏元数据列表解析出的本地结构化信息 */
     private JSONObject mMetaInfo;
 
+    /** 同列表下的前驱兄弟任务（用于维护排序） */
     private Task mPriorSibling;
 
+    /** 所属任务列表（对应本地文件夹） */
     private TaskList mParent;
 
+    /**
+     * 构造方法，初始化空任务节点。
+     */
     public Task() {
         super();
         mCompleted = false;
@@ -54,6 +70,12 @@ public class Task extends Node {
         mMetaInfo = null;
     }
 
+    /**
+     * 生成在远端创建该任务的批量操作 JSON 对象。
+     *
+     * @param actionId 批量请求动作编号
+     * @return 创建请求 JSON
+     */
     public JSONObject getCreateAction(int actionId) {
         JSONObject js = new JSONObject();
 
@@ -103,6 +125,12 @@ public class Task extends Node {
         return js;
     }
 
+    /**
+     * 生成更新远端任务名称、备注及删除状态的批量操作 JSON 对象。
+     *
+     * @param actionId 批量请求动作编号
+     * @return 更新请求 JSON
+     */
     public JSONObject getUpdateAction(int actionId) {
         JSONObject js = new JSONObject();
 
@@ -135,6 +163,11 @@ public class Task extends Node {
         return js;
     }
 
+    /**
+     * 从远端任务 JSON 中反序列化 GID、修改时间、名称、备注及状态标志。
+     *
+     * @param js 远端任务 JSON
+     */
     public void setContentByRemoteJSON(JSONObject js) {
         if (js != null) {
             try {
@@ -175,6 +208,11 @@ public class Task extends Node {
         }
     }
 
+    /**
+     * 从本地便签导出 JSON 中提取正文文本并赋值给任务名称。
+     *
+     * @param js 本地 {@link SqlNote#getContent()} 导出的 JSON
+     */
     public void setContentByLocalJSON(JSONObject js) {
         if (js == null || !js.has(GTaskStringUtils.META_HEAD_NOTE)
                 || !js.has(GTaskStringUtils.META_HEAD_DATA)) {
@@ -204,6 +242,11 @@ public class Task extends Node {
         }
     }
 
+    /**
+     * 将远端任务正文转换回本地可入库的 JSON 结构（区分网页新建任务与已有元数据任务）。
+     *
+     * @return 本地 JSON 对象，空便签或解析失败返回 {@code null}
+     */
     public JSONObject getLocalJSONFromContent() {
         String name = getName();
         try {
@@ -247,6 +290,11 @@ public class Task extends Node {
         }
     }
 
+    /**
+     * 关联并解析来自远端元数据列表的 {@link MetaData} 对象。
+     *
+     * @param metaData 元数据节点
+     */
     public void setMetaInfo(MetaData metaData) {
         if (metaData != null && metaData.getNotes() != null) {
             try {
@@ -258,6 +306,12 @@ public class Task extends Node {
         }
     }
 
+    /**
+     * 根据远端元信息、本地修改标志与最后同步时间戳，判定单条便签的同步策略（无动作/拉取/推送/冲突）。
+     *
+     * @param c 指向本地对应便签记录的游标
+     * @return 同步动作枚举（{@link Node#SYNC_ACTION_NONE} 等）
+     */
     public int getSyncAction(Cursor c) {
         try {
             JSONObject noteInfo = null;
@@ -275,32 +329,29 @@ public class Task extends Node {
                 return SYNC_ACTION_UPDATE_LOCAL;
             }
 
-            // validate the note id now
+            // 校验本地便签 ID 与元数据记录是否一致
             if (c.getLong(SqlNote.ID_COLUMN) != noteInfo.getLong(NoteColumns.ID)) {
                 Log.w(TAG, "note id doesn't match");
                 return SYNC_ACTION_UPDATE_LOCAL;
             }
 
+            /* 依据本地是否修改及双方修改时间戳是否相等判定同步方向 */
             if (c.getInt(SqlNote.LOCAL_MODIFIED_COLUMN) == 0) {
-                // there is no local update
                 if (c.getLong(SqlNote.SYNC_ID_COLUMN) == getLastModified()) {
-                    // no update both side
-                    return SYNC_ACTION_NONE;
+                    return SYNC_ACTION_NONE; // 双端均未变动
                 } else {
-                    // apply remote to local
-                    return SYNC_ACTION_UPDATE_LOCAL;
+                    return SYNC_ACTION_UPDATE_LOCAL; // 仅远端有更新
                 }
             } else {
-                // validate gtask id
+                // 校验 GTask ID 一致性
                 if (!c.getString(SqlNote.GTASK_ID_COLUMN).equals(getGid())) {
                     Log.e(TAG, "gtask id doesn't match");
                     return SYNC_ACTION_ERROR;
                 }
                 if (c.getLong(SqlNote.SYNC_ID_COLUMN) == getLastModified()) {
-                    // local modification only
-                    return SYNC_ACTION_UPDATE_REMOTE;
+                    return SYNC_ACTION_UPDATE_REMOTE; // 仅本地有更新
                 } else {
-                    return SYNC_ACTION_UPDATE_CONFLICT;
+                    return SYNC_ACTION_UPDATE_CONFLICT; // 双端均修改产生冲突
                 }
             }
         } catch (Exception e) {
@@ -311,39 +362,52 @@ public class Task extends Node {
         return SYNC_ACTION_ERROR;
     }
 
+    /**
+     * 判断该任务节点是否包含有效内容，值得参与同步或入库保存。
+     *
+     * @return {@code true} 表示非空节点
+     */
     public boolean isWorthSaving() {
         return mMetaInfo != null || (getName() != null && getName().trim().length() > 0)
                 || (getNotes() != null && getNotes().trim().length() > 0);
     }
 
+    /** 设置完成状态 */
     public void setCompleted(boolean completed) {
         this.mCompleted = completed;
     }
 
+    /** 设置任务备注内容 */
     public void setNotes(String notes) {
         this.mNotes = notes;
     }
 
+    /** 设置前驱兄弟任务 */
     public void setPriorSibling(Task priorSibling) {
         this.mPriorSibling = priorSibling;
     }
 
+    /** 设置所属任务列表 */
     public void setParent(TaskList parent) {
         this.mParent = parent;
     }
 
+    /** 获取完成状态 */
     public boolean getCompleted() {
         return this.mCompleted;
     }
 
+    /** 获取任务备注内容 */
     public String getNotes() {
         return this.mNotes;
     }
 
+    /** 获取前驱兄弟任务 */
     public Task getPriorSibling() {
         return this.mPriorSibling;
     }
 
+    /** 获取所属任务列表 */
     public TaskList getParent() {
         return this.mParent;
     }

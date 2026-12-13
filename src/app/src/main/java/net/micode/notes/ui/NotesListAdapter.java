@@ -31,18 +31,40 @@ import java.util.HashSet;
 import java.util.Iterator;
 
 
+/**
+ * 便签主页列表适配器（UI 适配器层）。
+ * <p>
+ * 继承自 {@link CursorAdapter}，将数据库查询游标转换为 {@link NoteItemData} 并绑定到
+ * {@link NotesListItem}；同时管理批量操作多选模式（{@link #mChoiceMode}）下的选中索引集合、
+ * 全选/反选以及选中项关联微件信息汇总。
+ */
 public class NotesListAdapter extends CursorAdapter {
+    /** 日志标签 */
     private static final String TAG = "NotesListAdapter";
+    /** Android 上下文 */
     private Context mContext;
+    /** 记录各列表位置勾选状态的映射表 */
     private HashMap<Integer, Boolean> mSelectedIndex;
+    /** 当前列表中普通便签（不含文件夹）的总数，用于判断全选状态 */
     private int mNotesCount;
+    /** 是否处于多选批量操作模式 */
     private boolean mChoiceMode;
 
+    /**
+     * 桌面微件属性载体（记录微件 ID 与类型）。
+     */
     public static class AppWidgetAttribute {
+        /** 桌面微件 ID */
         public int widgetId;
+        /** 桌面微件尺寸类型 */
         public int widgetType;
     };
 
+    /**
+     * 构造方法，初始化空选集。
+     *
+     * @param context Android 上下文
+     */
     public NotesListAdapter(Context context) {
         super(context, null);
         mSelectedIndex = new HashMap<Integer, Boolean>();
@@ -50,11 +72,26 @@ public class NotesListAdapter extends CursorAdapter {
         mNotesCount = 0;
     }
 
+    /**
+     * 创建新的列表条目视图 {@link NotesListItem}。
+     *
+     * @param context Android 上下文
+     * @param cursor  数据库游标
+     * @param parent  父列表视图
+     * @return 新创建的 {@link NotesListItem}
+     */
     @Override
     public View newView(Context context, Cursor cursor, ViewGroup parent) {
         return new NotesListItem(context);
     }
 
+    /**
+     * 绑定游标当前行数据到列表条目视图。
+     *
+     * @param view    目标条目视图
+     * @param context Android 上下文
+     * @param cursor  已定位的数据游标
+     */
     @Override
     public void bindView(View view, Context context, Cursor cursor) {
         if (view instanceof NotesListItem) {
@@ -64,20 +101,41 @@ public class NotesListAdapter extends CursorAdapter {
         }
     }
 
+    /**
+     * 设置指定列表位置的勾选状态并刷新视图。
+     *
+     * @param position 列表位置索引
+     * @param checked  是否勾选
+     */
     public void setCheckedItem(final int position, final boolean checked) {
         mSelectedIndex.put(position, checked);
         notifyDataSetChanged();
     }
 
+    /**
+     * 判断当前是否处于多选模式。
+     *
+     * @return {@code true} 表示多选模式开启
+     */
     public boolean isInChoiceMode() {
         return mChoiceMode;
     }
 
+    /**
+     * 切换多选模式并清空既有选中记录。
+     *
+     * @param mode 目标模式开关
+     */
     public void setChoiceMode(boolean mode) {
         mSelectedIndex.clear();
         mChoiceMode = mode;
     }
 
+    /**
+     * 全选或全不选当前列表中的所有普通便签项（自动跳过文件夹行）。
+     *
+     * @param checked {@code true} 为全选，{@code false} 为取消全选
+     */
     public void selectAll(boolean checked) {
         Cursor cursor = getCursor();
         for (int i = 0; i < getCount(); i++) {
@@ -89,6 +147,11 @@ public class NotesListAdapter extends CursorAdapter {
         }
     }
 
+    /**
+     * 收集所有被勾选便签的数据库主键 ID 集合。
+     *
+     * @return 选中的便签 ID 集合
+     */
     public HashSet<Long> getSelectedItemIds() {
         HashSet<Long> itemSet = new HashSet<Long>();
         for (Integer position : mSelectedIndex.keySet()) {
@@ -105,6 +168,11 @@ public class NotesListAdapter extends CursorAdapter {
         return itemSet;
     }
 
+    /**
+     * 收集所有已勾选便签所关联的桌面微件属性集合，以便在删除/移动后同步刷新桌面微件。
+     *
+     * @return 微件属性集合
+     */
     public HashSet<AppWidgetAttribute> getSelectedWidget() {
         HashSet<AppWidgetAttribute> itemSet = new HashSet<AppWidgetAttribute>();
         for (Integer position : mSelectedIndex.keySet()) {
@@ -116,9 +184,7 @@ public class NotesListAdapter extends CursorAdapter {
                     widget.widgetId = item.getWidgetId();
                     widget.widgetType = item.getWidgetType();
                     itemSet.add(widget);
-                    /**
-                     * Don't close cursor here, only the adapter could close it
-                     */
+                    // 注意：游标由 CursorAdapter 统一托管，此处切勿提前 close
                 } else {
                     Log.e(TAG, "Invalid cursor");
                     return null;
@@ -128,6 +194,11 @@ public class NotesListAdapter extends CursorAdapter {
         return itemSet;
     }
 
+    /**
+     * 统计当前已被勾选的便签条目数。
+     *
+     * @return 已选数量
+     */
     public int getSelectedCount() {
         Collection<Boolean> values = mSelectedIndex.values();
         if (null == values) {
@@ -143,11 +214,22 @@ public class NotesListAdapter extends CursorAdapter {
         return count;
     }
 
+    /**
+     * 判断当前是否已选中列表中的全部便签。
+     *
+     * @return {@code true} 表示全选
+     */
     public boolean isAllSelected() {
         int checkedCount = getSelectedCount();
         return (checkedCount != 0 && checkedCount == mNotesCount);
     }
 
+    /**
+     * 查询指定位置是否处于选中状态。
+     *
+     * @param position 列表位置索引
+     * @return {@code true} 表示已选中
+     */
     public boolean isSelectedItem(final int position) {
         if (null == mSelectedIndex.get(position)) {
             return false;
@@ -155,18 +237,29 @@ public class NotesListAdapter extends CursorAdapter {
         return mSelectedIndex.get(position);
     }
 
+    /**
+     * 游标底层数据变化时重新统计普通便签数量。
+     */
     @Override
     protected void onContentChanged() {
         super.onContentChanged();
         calcNotesCount();
     }
 
+    /**
+     * 替换游标时重新统计普通便签数量。
+     *
+     * @param cursor 新游标
+     */
     @Override
     public void changeCursor(Cursor cursor) {
         super.changeCursor(cursor);
         calcNotesCount();
     }
 
+    /**
+     * 遍历游标统计当前列表中类型为 {@link Notes#TYPE_NOTE} 的便签总数。
+     */
     private void calcNotesCount() {
         mNotesCount = 0;
         for (int i = 0; i < getCount(); i++) {
