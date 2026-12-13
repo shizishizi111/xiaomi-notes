@@ -27,11 +27,13 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.Bundle;
 import android.preference.Preference;
 import android.preference.Preference.OnPreferenceClickListener;
 import android.preference.PreferenceActivity;
 import android.preference.PreferenceCategory;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
 import android.view.LayoutInflater;
@@ -39,10 +41,14 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import net.micode.notes.R;
+import net.micode.notes.ai.LlmConfig;
+import net.micode.notes.ai.LlmConfigStore;
 import net.micode.notes.data.Notes;
 import net.micode.notes.data.Notes.NoteColumns;
 import net.micode.notes.gtask.remote.GTaskSyncService;
@@ -102,11 +108,92 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         mReceiver = new GTaskReceiver();
         IntentFilter filter = new IntentFilter();
         filter.addAction(GTaskSyncService.GTASK_SERVICE_BROADCAST_NAME);
-        registerReceiver(mReceiver, filter);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(mReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(mReceiver, filter);
+        }
 
         mOriAccounts = null;
         View header = LayoutInflater.from(this).inflate(R.layout.settings_header, null);
         getListView().addHeaderView(header, null, true);
+        initAiConfigPreference();
+    }
+
+    /**
+     * 初始化“AI 大模型接口设置”偏好项并绑定配置弹窗。
+     */
+    private void initAiConfigPreference() {
+        Preference aiPref = findPreference("pref_ai_config");
+        if (aiPref == null) {
+            return;
+        }
+        updateAiPrefSummary(aiPref);
+        aiPref.setOnPreferenceClickListener(new OnPreferenceClickListener() {
+            public boolean onPreferenceClick(Preference preference) {
+                showAiConfigDialog(preference);
+                return true;
+            }
+        });
+    }
+
+    private void updateAiPrefSummary(Preference aiPref) {
+        LlmConfig current = LlmConfigStore.load(this);
+        if (current.isConfigured()) {
+            aiPref.setSummary("已配置模型: " + current.getModel() + " (" + current.getBaseUrl() + ")");
+        } else {
+            aiPref.setSummary(getString(R.string.preferences_ai_config_summary));
+        }
+    }
+
+    /**
+     * 弹出 AI 大模型配置对话框（允许用户填写 Base URL、API Key 与模型名称）。
+     */
+    private void showAiConfigDialog(final Preference aiPref) {
+        LlmConfig current = LlmConfigStore.load(this);
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        container.setPadding(pad, pad, pad, pad);
+
+        final EditText etBaseUrl = new EditText(this);
+        etBaseUrl.setHint("Base URL (如 https://api.deepseek.com/v1)");
+        etBaseUrl.setText(current.getBaseUrl());
+        etBaseUrl.setSingleLine(true);
+
+        final EditText etModel = new EditText(this);
+        etModel.setHint("模型名称 (如 deepseek-chat)");
+        etModel.setText(current.getModel());
+        etModel.setSingleLine(true);
+
+        final EditText etApiKey = new EditText(this);
+        etApiKey.setHint("API Key (留空则清除)");
+        etApiKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etApiKey.setText(current.getApiKey());
+        etApiKey.setSingleLine(true);
+
+        container.addView(etBaseUrl);
+        container.addView(etModel);
+        container.addView(etApiKey);
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.preferences_ai_config_title)
+                .setView(container)
+                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        LlmConfig updated = new LlmConfig(
+                                etBaseUrl.getText().toString(),
+                                etApiKey.getText().toString(),
+                                etModel.getText().toString(),
+                                LlmConfig.DEFAULT_TIMEOUT_MS);
+                        LlmConfigStore.save(NotesPreferenceActivity.this, updated);
+                        updateAiPrefSummary(aiPref);
+                        Toast.makeText(NotesPreferenceActivity.this, "AI 配置已保存",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     /**
@@ -330,7 +417,11 @@ public class NotesPreferenceActivity extends PreferenceActivity {
      */
     private Account[] getGoogleAccounts() {
         AccountManager accountManager = AccountManager.get(this);
-        return accountManager.getAccountsByType("com.google");
+        try {
+            return accountManager.getAccountsByType("com.google");
+        } catch (SecurityException e) {
+            return new Account[0];
+        }
     }
 
     /**

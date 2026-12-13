@@ -65,31 +65,38 @@ public class Contact {
             return sContactCache.get(phoneNumber);
         }
 
-        /* 构造最小匹配条件并通过 ContentResolver 查询系统通讯录 */
+        /* 构造最小匹配条件并通过 ContentResolver 查询系统通讯录（防御未授予通讯录权限时的 SecurityException） */
         String selection = CALLER_ID_SELECTION.replace("+",
                 PhoneNumberUtils.toCallerIDMinMatch(phoneNumber));
-        Cursor cursor = context.getContentResolver().query(
-                Data.CONTENT_URI,
-                new String [] { Phone.DISPLAY_NAME },
-                selection,
-                new String[] { phoneNumber },
-                null);
+        Cursor cursor = null;
+        try {
+            cursor = context.getContentResolver().query(
+                    Data.CONTENT_URI,
+                    new String [] { Phone.DISPLAY_NAME },
+                    selection,
+                    new String[] { phoneNumber },
+                    null);
+        } catch (SecurityException e) {
+            Log.w(TAG, "READ_CONTACTS permission denied when querying contact", e);
+            return null;
+        }
 
         /* 读取首行记录并写入缓存，同时在 finally 中确保游标关闭 */
-        if (cursor != null && cursor.moveToFirst()) {
+        if (cursor != null) {
             try {
-                String name = cursor.getString(0);
-                sContactCache.put(phoneNumber, name); // 写入缓存供后续复用
-                return name;
+                if (cursor.moveToFirst()) {
+                    String name = cursor.getString(0);
+                    sContactCache.put(phoneNumber, name); // 写入缓存供后续复用
+                    return name;
+                }
             } catch (IndexOutOfBoundsException e) {
                 Log.e(TAG, " Cursor get string error " + e.toString());
                 return null;
             } finally {
                 cursor.close(); // 释放数据库游标资源
             }
-        } else {
-            Log.d(TAG, "No contact matched with number:" + phoneNumber);
-            return null;
         }
+        Log.d(TAG, "No contact matched with number:" + phoneNumber);
+        return null;
     }
 }

@@ -147,17 +147,18 @@ public abstract class NoteWidgetProvider extends AppWidgetProvider {
                 rv.setImageViewResource(R.id.widget_bg_image, getBgResourceId(bgId));
                 intent.putExtra(Notes.INTENT_EXTRA_BACKGROUND_ID, bgId);
 
-                /* 根据隐私模式决定微件显示文本及点击跳转目标 */
+                /* 根据隐私模式决定微件显示文本及点击跳转目标（兼容 Android 12+ PendingIntent 不可变标志） */
+                int pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
                 PendingIntent pendingIntent = null;
                 if (privacyMode) {
                     rv.setTextViewText(R.id.widget_text,
                             context.getString(R.string.widget_under_visit_mode));
                     pendingIntent = PendingIntent.getActivity(context, appWidgetIds[i], new Intent(
-                            context, NotesListActivity.class), PendingIntent.FLAG_UPDATE_CURRENT);
+                            context, NotesListActivity.class), pendingFlags);
                 } else {
                     rv.setTextViewText(R.id.widget_text, snippet);
                     pendingIntent = PendingIntent.getActivity(context, appWidgetIds[i], intent,
-                            PendingIntent.FLAG_UPDATE_CURRENT);
+                            pendingFlags);
                 }
 
                 rv.setOnClickPendingIntent(R.id.widget_text, pendingIntent);
