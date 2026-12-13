@@ -62,7 +62,12 @@ import android.widget.Toast;
 
 import net.micode.notes.R;
 import net.micode.notes.data.Notes;
+import net.micode.notes.data.Notes.DataColumns;
+import net.micode.notes.data.Notes.DataConstants;
 import net.micode.notes.data.Notes.NoteColumns;
+import net.micode.notes.data.Notes.TextNote;
+import net.micode.notes.feature.export.MarkdownExporter;
+import net.micode.notes.feature.search.NoteSearchFilter;
 import net.micode.notes.gtask.remote.GTaskSyncService;
 import net.micode.notes.model.WorkingNote;
 import net.micode.notes.tool.BackupUtils;
@@ -73,10 +78,15 @@ import net.micode.notes.widget.NoteWidgetProvider_2x;
 import net.micode.notes.widget.NoteWidgetProvider_4x;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 
 /**
  * 便签主页列表界面（UI 层主入口 Activity）。
@@ -178,6 +188,14 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     private final static int REQUEST_CODE_OPEN_NODE = 102;
     /** 新建便签的请求码 */
     private final static int REQUEST_CODE_NEW_NODE  = 103;
+
+    /** 过滤提示横幅容器与文本 */
+    private View mFilterBanner;
+    private TextView mFilterStatusText;
+    /** 当前激活的关键词检索词 */
+    private String mActiveKeywordQuery = "";
+    /** 当前列表排序方式 */
+    private NoteSearchFilter.SortOrder mSortOrder = NoteSearchFilter.SortOrder.MODIFIED_DESC;
 
     /**
      * Activity 创建入口：加载列表布局、初始化控件及首次运行引导便签。
@@ -292,8 +310,48 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         mDispatchY = 0;
         mOriginY = 0;
         mTitleBar = (TextView) findViewById(R.id.tv_title_bar);
+        mFilterBanner = findViewById(R.id.ll_filter_banner);
+        mFilterStatusText = (TextView) findViewById(R.id.tv_filter_status);
+        Button clearFilterBtn = (Button) findViewById(R.id.btn_clear_filter);
+        if (clearFilterBtn != null) {
+            clearFilterBtn.setOnClickListener(new OnClickListener() {
+                public void onClick(View v) {
+                    clearActiveFilters();
+                }
+            });
+        }
         mState = ListEditState.NOTE_LIST;
         mModeCallBack = new ModeCallback();
+    }
+
+    private void clearActiveFilters() {
+        mActiveKeywordQuery = "";
+        updateFilterBanner();
+        startAsyncNotesListQuery();
+    }
+
+    private void updateFilterBanner() {
+        if (mFilterBanner == null || mFilterStatusText == null) {
+            return;
+        }
+        boolean hasQuery = !TextUtils.isEmpty(mActiveKeywordQuery);
+        boolean isCreatedSort = mSortOrder == NoteSearchFilter.SortOrder.CREATED_DESC;
+        if (!hasQuery && !isCreatedSort) {
+            mFilterBanner.setVisibility(View.GONE);
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        if (hasQuery) {
+            sb.append("搜索: \"").append(mActiveKeywordQuery).append('"');
+        }
+        if (isCreatedSort) {
+            if (sb.length() > 0) {
+                sb.append(" · ");
+            }
+            sb.append("排序: 按创建时间");
+        }
+        mFilterStatusText.setText(sb.toString());
+        mFilterBanner.setVisibility(View.VISIBLE);
     }
 
     /**
@@ -479,15 +537,34 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     };
 
     /**
-     * 发起异步数据库查询，按类型降序、修改时间降序拉取当前文件夹内容。
+     * 发起异步数据库查询，按类型降序及当前选定排序字段拉取列表（支持关键词实时过滤）。
      */
     private void startAsyncNotesListQuery() {
-        String selection = (mCurrentFolderId == Notes.ID_ROOT_FOLDER) ? ROOT_FOLDER_SELECTION
+        String baseSelection = (mCurrentFolderId == Notes.ID_ROOT_FOLDER) ? ROOT_FOLDER_SELECTION
                 : NORMAL_SELECTION;
+        List<String> args = new ArrayList<String>();
+        args.add(String.valueOf(mCurrentFolderId));
+
+        String selection = baseSelection;
+        if (!TextUtils.isEmpty(mActiveKeywordQuery)) {
+            String[] tokens = mActiveKeywordQuery.trim().split("\\s+");
+            StringBuilder kwBuilder = new StringBuilder();
+            kwBuilder.append("(").append(baseSelection).append(")");
+            for (String token : tokens) {
+                if (!token.isEmpty()) {
+                    kwBuilder.append(" AND ").append(NoteColumns.SNIPPET).append(" LIKE ?");
+                    args.add("%" + token + "%");
+                }
+            }
+            selection = kwBuilder.toString();
+        }
+
+        String dateCol = mSortOrder == NoteSearchFilter.SortOrder.CREATED_DESC
+                ? NoteColumns.CREATED_DATE
+                : NoteColumns.MODIFIED_DATE;
         mBackgroundQueryHandler.startQuery(FOLDER_NOTE_LIST_QUERY_TOKEN, null,
-                Notes.CONTENT_NOTE_URI, NoteItemData.PROJECTION, selection, new String[] {
-                    String.valueOf(mCurrentFolderId)
-                }, NoteColumns.TYPE + " DESC," + NoteColumns.MODIFIED_DATE + " DESC");
+                Notes.CONTENT_NOTE_URI, NoteItemData.PROJECTION, selection,
+                args.toArray(new String[0]), NoteColumns.TYPE + " DESC," + dateCol + " DESC");
     }
 
     /**
@@ -934,9 +1011,138 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         } else if (id == R.id.menu_new_note) {
             createNewNote();
         } else if (id == R.id.menu_search) {
-            onSearchRequested();
+            showKeywordSearchDialog();
+        } else if (id == R.id.menu_sort) {
+            toggleSortOrder();
+        } else if (id == R.id.menu_export_md) {
+            exportAllNotesToMarkdown();
         }
         return true;
+    }
+
+    /**
+     * 弹出多关键字检索对话框，实时过滤当前文件夹下的便签记录。
+     */
+    private void showKeywordSearchDialog() {
+        final EditText etQuery = new EditText(this);
+        etQuery.setHint("输入关键词（空格分隔支持多词组合）");
+        etQuery.setText(mActiveKeywordQuery);
+        etQuery.setSingleLine(true);
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.menu_search)
+                .setView(etQuery)
+                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        mActiveKeywordQuery = etQuery.getText().toString().trim();
+                        updateFilterBanner();
+                        startAsyncNotesListQuery();
+                    }
+                })
+                .setNeutralButton("清除", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        clearActiveFilters();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /**
+     * 切换列表排序维度（按最后修改时间倒序 / 按创建时间倒序）。
+     */
+    private void toggleSortOrder() {
+        mSortOrder = mSortOrder == NoteSearchFilter.SortOrder.MODIFIED_DESC
+                ? NoteSearchFilter.SortOrder.CREATED_DESC
+                : NoteSearchFilter.SortOrder.MODIFIED_DESC;
+        updateFilterBanner();
+        startAsyncNotesListQuery();
+        Toast.makeText(
+                this,
+                mSortOrder == NoteSearchFilter.SortOrder.CREATED_DESC
+                        ? "已切换为按创建时间倒序"
+                        : "已切换为按修改时间倒序",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * 批量将全部有效便签导出为一份汇总 Markdown 文件。
+     */
+    private void exportAllNotesToMarkdown() {
+        List<MarkdownExporter.NoteRecord> records = loadAllNoteRecordsForMarkdown();
+        if (records.isEmpty()) {
+            Toast.makeText(this, "当前没有可导出的便签", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        MarkdownExporter exporter = new MarkdownExporter();
+        final String markdown = exporter.formatBatchNotes(records);
+
+        File exportDir = getExternalFilesDir("exports");
+        if (exportDir == null) {
+            exportDir = new File(getFilesDir(), "exports");
+        }
+        if (!exportDir.exists() && !exportDir.mkdirs()) {
+            Toast.makeText(this, "创建导出目录失败", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        File outFile = new File(exportDir, "MiNotes_Export_" + System.currentTimeMillis() + ".md");
+        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            fos.write(markdown.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Toast.makeText(this, "Markdown 导出失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("批量 Markdown 导出成功")
+                .setMessage("共导出 " + records.size() + " 条便签至：\n" + outFile.getAbsolutePath())
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+    }
+
+    private List<MarkdownExporter.NoteRecord> loadAllNoteRecordsForMarkdown() {
+        List<MarkdownExporter.NoteRecord> list = new ArrayList<MarkdownExporter.NoteRecord>();
+        Cursor c = mContentResolver.query(
+                Notes.CONTENT_NOTE_URI,
+                new String[] { NoteColumns.ID, NoteColumns.SNIPPET, NoteColumns.MODIFIED_DATE },
+                NoteColumns.TYPE + "=? AND " + NoteColumns.PARENT_ID + "<>?",
+                new String[] { String.valueOf(Notes.TYPE_NOTE), String.valueOf(Notes.ID_TRASH_FOLER) },
+                NoteColumns.MODIFIED_DATE + " DESC");
+        if (c == null) {
+            return list;
+        }
+        try {
+            while (c.moveToNext()) {
+                long noteId = c.getLong(0);
+                String snippet = c.getString(1);
+                long modified = c.getLong(2);
+                boolean checklist = isNoteChecklistMode(noteId);
+                list.add(new MarkdownExporter.NoteRecord(noteId, snippet, modified, checklist));
+            }
+        } finally {
+            c.close();
+        }
+        return list;
+    }
+
+    private boolean isNoteChecklistMode(long noteId) {
+        Cursor dc = mContentResolver.query(
+                Notes.CONTENT_DATA_URI,
+                new String[] { DataColumns.DATA1 },
+                DataColumns.NOTE_ID + "=? AND " + DataColumns.MIME_TYPE + "=?",
+                new String[] { String.valueOf(noteId), DataConstants.NOTE },
+                null);
+        if (dc == null) {
+            return false;
+        }
+        try {
+            if (dc.moveToFirst()) {
+                return dc.getInt(0) == TextNote.MODE_CHECK_LIST;
+            }
+        } finally {
+            dc.close();
+        }
+        return false;
     }
 
     @Override

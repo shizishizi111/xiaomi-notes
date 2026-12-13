@@ -129,4 +129,9 @@
     <string name="preferences_ai_config_title">AI 大模型接口设置</string>
     <string name="preferences_ai_config_summary">配置 Base URL、API Key 与模型名称</string>
 
+    <!-- 搜索、排序与 Markdown 导出 -->
+    <string name="menu_sort">切换排序</string>
+    <string name="menu_export_md">导出 Markdown</string>
+    <string name="btn_clear_filter">清除</string>
+
 </resources>

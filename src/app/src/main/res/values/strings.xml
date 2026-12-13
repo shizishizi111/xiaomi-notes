@@ -138,4 +138,9 @@
     <string name="preferences_ai_config_title">LLM API Settings</string>
     <string name="preferences_ai_config_summary">Configure Base URL, API Key and Model</string>
 
+    <!-- Search, Sort & Markdown Export -->
+    <string name="menu_sort">Switch Sort Order</string>
+    <string name="menu_export_md">Export Markdown</string>
+    <string name="btn_clear_filter">Clear</string>
+
 </resources>
