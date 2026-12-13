@@ -33,9 +33,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.preference.PreferenceManager;
+import android.text.Editable;
 import android.text.Spannable;
 import android.text.SpannableString;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.text.format.DateUtils;
 import android.text.style.BackgroundColorSpan;
 import android.util.Log;
@@ -62,6 +64,8 @@ import net.micode.notes.ai.LlmConfig;
 import net.micode.notes.ai.LlmConfigStore;
 import net.micode.notes.data.Notes;
 import net.micode.notes.data.Notes.TextNote;
+import net.micode.notes.feature.export.MarkdownExporter;
+import net.micode.notes.feature.search.NoteTextStats;
 import net.micode.notes.model.WorkingNote;
 import net.micode.notes.model.WorkingNote.NoteSettingChangedListener;
 import net.micode.notes.tool.DataUtils;
@@ -72,6 +76,10 @@ import net.micode.notes.ui.NoteEditText.OnTextViewChangeListener;
 import net.micode.notes.widget.NoteWidgetProvider_2x;
 import net.micode.notes.widget.NoteWidgetProvider_4x;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -193,6 +201,8 @@ public class NoteEditActivity extends Activity implements OnClickListener,
     private String mUserQuery;
     /** 搜索高亮正则匹配器 */
     private Pattern mPattern;
+    /** 顶部字数与阅读时长实时统计视图 */
+    private TextView mNoteStatsView;
 
     /**
      * Activity 创建入口：加载编辑界面布局并初始化便签状态与视图控件。
@@ -355,6 +365,18 @@ public class NoteEditActivity extends Activity implements OnClickListener,
          * is not ready
          */
         showAlertHeader();
+        updateNoteStats(mWorkingNote.getContent());
+    }
+
+    /**
+     * 计算并刷新顶部的字数、行数、清单进度与预计阅读时长统计栏。
+     *
+     * @param content 当前便签正文
+     */
+    private void updateNoteStats(String content) {
+        if (mNoteStatsView != null) {
+            mNoteStatsView.setText(NoteTextStats.analyze(content).formatSummary());
+        }
     }
 
     /**
@@ -486,6 +508,18 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             mFontSizeId = ResourceParser.BG_DEFAULT_FONT_SIZE;
         }
         mEditTextList = (LinearLayout) findViewById(R.id.note_edit_list);
+        mNoteStatsView = (TextView) findViewById(R.id.tv_note_stats);
+        mNoteEditor.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                updateNoteStats(s == null ? "" : s.toString());
+            }
+
+            public void afterTextChanged(Editable s) {
+            }
+        });
     }
 
     /**
@@ -666,8 +700,57 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             mWorkingNote.setAlertDate(0, false);
         } else if (id == R.id.menu_ai_assistant) {
             showAiAssistantMenu();
+        } else if (id == R.id.menu_export_md) {
+            exportCurrentNoteToMarkdown();
         }
         return true;
+    }
+
+    /**
+     * 将当前便签导出为标准 Markdown (.md) 文件并提示用户查看或分享。
+     */
+    private void exportCurrentNoteToMarkdown() {
+        getWorkingText();
+        final String content = mWorkingNote.getContent();
+        if (TextUtils.isEmpty(content == null ? "" : content.trim())) {
+            Toast.makeText(this, "空白便签无法导出 Markdown", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        MarkdownExporter exporter = new MarkdownExporter();
+        MarkdownExporter.NoteRecord record = new MarkdownExporter.NoteRecord(
+                mWorkingNote.getNoteId(),
+                content,
+                mWorkingNote.getModifiedDate(),
+                mWorkingNote.getCheckListMode() == TextNote.MODE_CHECK_LIST);
+        final String markdown = exporter.formatSingleNote(record);
+        String fileName = exporter.buildSafeFileName(record);
+
+        File exportDir = getExternalFilesDir("exports");
+        if (exportDir == null) {
+            exportDir = new File(getFilesDir(), "exports");
+        }
+        if (!exportDir.exists() && !exportDir.mkdirs()) {
+            Toast.makeText(this, "创建导出目录失败", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        File outFile = new File(exportDir, fileName);
+        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+            fos.write(markdown.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Toast.makeText(this, "导出失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Markdown 导出成功")
+                .setMessage("文件已保存至：\n" + outFile.getAbsolutePath())
+                .setPositiveButton(android.R.string.ok, null)
+                .setNeutralButton("分享内容", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        sendTo(NoteEditActivity.this, markdown);
+                    }
+                })
+                .show();
     }
 
     /**
@@ -805,6 +888,7 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             mNoteEditor.setText(updated);
             mNoteEditor.setSelection(mNoteEditor.getText().length());
         }
+        updateNoteStats(updated);
         saveNote();
     }
 
@@ -817,6 +901,7 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         mWorkingNote.setWorkingText(merged);
         mWorkingNote.setCheckListMode(TextNote.MODE_CHECK_LIST);
         switchToListMode(merged);
+        updateNoteStats(merged);
         saveNote();
     }
 

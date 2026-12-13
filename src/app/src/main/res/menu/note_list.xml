@@ -36,4 +36,12 @@
     <item
         android:id="@+id/menu_search"
         android:title="@string/menu_search"/>
+
+    <item
+        android:id="@+id/menu_sort"
+        android:title="@string/menu_sort"/>
+
+    <item
+        android:id="@+id/menu_export_md"
+        android:title="@string/menu_export_md"/>
 </menu>
