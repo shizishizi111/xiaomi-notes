@@ -26,6 +26,7 @@ import android.widget.TextView;
 
 import net.micode.notes.R;
 import net.micode.notes.data.Notes;
+import net.micode.notes.feature.security.NoteLockStore;
 import net.micode.notes.tool.DataUtils;
 import net.micode.notes.tool.ResourceParser.NoteItemBgResources;
 
@@ -113,7 +114,11 @@ public class NotesListItem extends LinearLayout {
                                 data.getNotesCount()));
                 mAlert.setVisibility(View.GONE);
             } else {
-                mTitle.setText(DataUtils.getFormattedSnippet(data.getSnippet()));
+                if (NoteLockStore.isNoteLocked(context, data.getId())) {
+                    mTitle.setText("[已锁定便签，点击验证 PIN 查看]");
+                } else {
+                    mTitle.setText(DataUtils.getFormattedSnippet(data.getSnippet()));
+                }
                 if (data.hasAlert()) {
                     mAlert.setImageResource(R.drawable.clock);
                     mAlert.setVisibility(View.VISIBLE);

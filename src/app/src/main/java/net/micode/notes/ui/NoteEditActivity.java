@@ -34,6 +34,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.preference.PreferenceManager;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.Spannable;
 import android.text.SpannableString;
 import android.text.TextUtils;
@@ -66,6 +67,9 @@ import net.micode.notes.data.Notes;
 import net.micode.notes.data.Notes.TextNote;
 import net.micode.notes.feature.export.MarkdownExporter;
 import net.micode.notes.feature.search.NoteTextStats;
+import net.micode.notes.feature.security.NoteLockStore;
+import net.micode.notes.feature.security.PinHashHelper;
+import net.micode.notes.feature.tag.NoteTagManager;
 import net.micode.notes.model.WorkingNote;
 import net.micode.notes.model.WorkingNote.NoteSettingChangedListener;
 import net.micode.notes.tool.DataUtils;
@@ -655,6 +659,11 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         } else {
             menu.findItem(R.id.menu_delete_remind).setVisible(false);
         }
+        MenuItem lockItem = menu.findItem(R.id.menu_toggle_lock);
+        if (lockItem != null) {
+            boolean locked = NoteLockStore.isNoteLocked(this, mWorkingNote.getNoteId());
+            lockItem.setTitle(locked ? R.string.menu_unlock_note : R.string.menu_lock_note);
+        }
         return true;
     }
 
@@ -702,8 +711,149 @@ public class NoteEditActivity extends Activity implements OnClickListener,
             showAiAssistantMenu();
         } else if (id == R.id.menu_export_md) {
             exportCurrentNoteToMarkdown();
+        } else if (id == R.id.menu_manage_tags) {
+            showManageTagsDialog();
+        } else if (id == R.id.menu_toggle_lock) {
+            handleToggleLockNote();
         }
         return true;
+    }
+
+    /**
+     * 弹出标签管理对话框：展示已有标签（点击可移除）并支持输入新增自定义标签。
+     */
+    private void showManageTagsDialog() {
+        getWorkingText();
+        final String currentContent = mWorkingNote.getContent() == null ? "" : mWorkingNote.getContent();
+        final List<String> tags = NoteTagManager.extractTags(currentContent);
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        layout.setPadding(pad, pad, pad, pad);
+
+        final TextView tvExisting = new TextView(this);
+        tvExisting.setText(tags.isEmpty() ? "当前暂无标签" : "已有标签: " + joinTags(tags));
+        layout.addView(tvExisting);
+
+        final EditText etNewTag = new EditText(this);
+        etNewTag.setHint("输入新标签（如 工作 或 #学习）");
+        etNewTag.setSingleLine(true);
+        layout.addView(etNewTag);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(R.string.menu_manage_tags)
+                .setView(layout)
+                .setPositiveButton("添加标签", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        String normalized = NoteTagManager.normalizeTag(etNewTag.getText().toString());
+                        if (normalized.isEmpty()) {
+                            Toast.makeText(NoteEditActivity.this, "请输入有效标签名",
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        String updated = NoteTagManager.appendTags(
+                                currentContent, java.util.Collections.singletonList(normalized));
+                        applyTagContent(updated);
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null);
+
+        if (!tags.isEmpty()) {
+            builder.setNeutralButton("移除首个标签", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    String updated = NoteTagManager.removeTag(currentContent, tags.get(0));
+                    applyTagContent(updated);
+                }
+            });
+        }
+        builder.show();
+    }
+
+    private void applyTagContent(String updated) {
+        mWorkingNote.setWorkingText(updated);
+        if (mWorkingNote.getCheckListMode() == TextNote.MODE_CHECK_LIST) {
+            switchToListMode(updated);
+        } else {
+            mNoteEditor.setText(updated);
+            mNoteEditor.setSelection(mNoteEditor.getText().length());
+        }
+        updateNoteStats(updated);
+        saveNote();
+    }
+
+    /**
+     * 切换当前便签的隐私锁定状态；若尚未配置全局 PIN，则引导设置 4-6 位数字 PIN。
+     */
+    private void handleToggleLockNote() {
+        if (!mWorkingNote.existInDatabase()) {
+            saveNote();
+        }
+        final long noteId = mWorkingNote.getNoteId();
+        if (noteId <= 0) {
+            Toast.makeText(this, "请先输入内容保存后再锁定", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (NoteLockStore.isNoteLocked(this, noteId)) {
+            NoteLockStore.unlockNote(this, noteId);
+            setResult(RESULT_OK);
+            Toast.makeText(this, "已解除便签锁定", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (NoteLockStore.hasPinConfigured(this)) {
+            NoteLockStore.lockNote(this, noteId);
+            setResult(RESULT_OK);
+            Toast.makeText(this, "便签已加密锁定", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        showSetPinAndLockDialog(noteId);
+    }
+
+    private void showSetPinAndLockDialog(final long noteId) {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        layout.setPadding(pad, pad, pad, pad);
+
+        final EditText etPin = new EditText(this);
+        etPin.setHint("设置 4-6 位数字 PIN 码");
+        etPin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        etPin.setSingleLine(true);
+
+        final EditText etConfirm = new EditText(this);
+        etConfirm.setHint("再次输入确认 PIN 码");
+        etConfirm.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        etConfirm.setSingleLine(true);
+
+        layout.addView(etPin);
+        layout.addView(etConfirm);
+
+        new AlertDialog.Builder(this)
+                .setTitle("设置隐私锁 PIN 码")
+                .setView(layout)
+                .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        String pin = etPin.getText().toString().trim();
+                        String confirm = etConfirm.getText().toString().trim();
+                        if (!PinHashHelper.isValidPin(pin)) {
+                            Toast.makeText(NoteEditActivity.this, "PIN 必须为 4 到 6 位数字",
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        if (!pin.equals(confirm)) {
+                            Toast.makeText(NoteEditActivity.this, "两次输入的 PIN 不一致",
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        NoteLockStore.setPin(NoteEditActivity.this, pin);
+                        NoteLockStore.lockNote(NoteEditActivity.this, noteId);
+                        setResult(RESULT_OK);
+                        Toast.makeText(NoteEditActivity.this, "PIN 已保存并锁定当前便签",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
     }
 
     /**
@@ -857,7 +1007,10 @@ public class NoteEditActivity extends Activity implements OnClickListener,
         } else if (result.getAction() == AiActionType.SUGGEST_TAGS && !result.getTags().isEmpty()) {
             builder.setPositiveButton("应用标签", new DialogInterface.OnClickListener() {
                 public void onClick(DialogInterface dialog, int which) {
-                    applyTextUpdate(joinTags(result.getTags()), true);
+                    getWorkingText();
+                    String updated = NoteTagManager.appendTags(
+                            mWorkingNote.getContent(), result.getTags());
+                    applyTagContent(updated);
                 }
             });
         } else {
