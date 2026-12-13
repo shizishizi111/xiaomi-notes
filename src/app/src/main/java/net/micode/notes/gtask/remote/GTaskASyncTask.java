@@ -18,11 +18,13 @@
 package net.micode.notes.gtask.remote;
 
 import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.os.AsyncTask;
+import android.os.Build;
 
 import net.micode.notes.R;
 import net.micode.notes.ui.NotesListActivity;
@@ -63,22 +65,38 @@ public class GTaskASyncTask extends AsyncTask<Void, String, Integer> {
         });
     }
 
+    private static final String SYNC_CHANNEL_ID = "minotes_sync_channel";
+
     private void showNotification(int tickerId, String content) {
-        Notification notification = new Notification(R.drawable.notification, mContext
-                .getString(tickerId), System.currentTimeMillis());
-        notification.defaults = Notification.DEFAULT_LIGHTS;
-        notification.flags = Notification.FLAG_AUTO_CANCEL;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                    SYNC_CHANNEL_ID,
+                    mContext.getString(R.string.app_name),
+                    NotificationManager.IMPORTANCE_LOW);
+            mNotifiManager.createNotificationChannel(channel);
+        }
         PendingIntent pendingIntent;
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         if (tickerId != R.string.ticker_success) {
             pendingIntent = PendingIntent.getActivity(mContext, 0, new Intent(mContext,
-                    NotesPreferenceActivity.class), 0);
+                    NotesPreferenceActivity.class), flags);
 
         } else {
             pendingIntent = PendingIntent.getActivity(mContext, 0, new Intent(mContext,
-                    NotesListActivity.class), 0);
+                    NotesListActivity.class), flags);
         }
-        notification.setLatestEventInfo(mContext, mContext.getString(R.string.app_name), content,
-                pendingIntent);
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(mContext, SYNC_CHANNEL_ID)
+                : new Notification.Builder(mContext);
+        Notification notification = builder
+                .setSmallIcon(R.drawable.notification)
+                .setTicker(mContext.getString(tickerId))
+                .setContentTitle(mContext.getString(R.string.app_name))
+                .setContentText(content)
+                .setContentIntent(pendingIntent)
+                .setWhen(System.currentTimeMillis())
+                .setAutoCancel(true)
+                .build();
         mNotifiManager.notify(GTASK_SYNC_NOTIFICATION_ID, notification);
     }
 
