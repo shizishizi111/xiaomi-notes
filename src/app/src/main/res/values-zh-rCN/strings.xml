@@ -134,4 +134,10 @@
     <string name="menu_export_md">导出 Markdown</string>
     <string name="btn_clear_filter">清除</string>
 
+    <!-- 标签分类与隐私锁定 -->
+    <string name="menu_manage_tags">标签管理</string>
+    <string name="menu_filter_tag">按标签筛选</string>
+    <string name="menu_lock_note">锁定便签</string>
+    <string name="menu_unlock_note">解锁便签</string>
+
 </resources>

@@ -143,4 +143,10 @@
     <string name="menu_export_md">Export Markdown</string>
     <string name="btn_clear_filter">Clear</string>
 
+    <!-- Tags & Privacy Lock -->
+    <string name="menu_manage_tags">Manage Tags</string>
+    <string name="menu_filter_tag">Filter by Tag</string>
+    <string name="menu_lock_note">Lock Note</string>
+    <string name="menu_unlock_note">Unlock Note</string>
+
 </resources>

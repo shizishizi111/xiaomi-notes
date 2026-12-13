@@ -32,6 +32,7 @@ import android.os.AsyncTask;
 import android.os.Bundle;
 import android.preference.PreferenceManager;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Log;
@@ -68,6 +69,8 @@ import net.micode.notes.data.Notes.NoteColumns;
 import net.micode.notes.data.Notes.TextNote;
 import net.micode.notes.feature.export.MarkdownExporter;
 import net.micode.notes.feature.search.NoteSearchFilter;
+import net.micode.notes.feature.security.NoteLockStore;
+import net.micode.notes.feature.tag.NoteTagManager;
 import net.micode.notes.gtask.remote.GTaskSyncService;
 import net.micode.notes.model.WorkingNote;
 import net.micode.notes.tool.BackupUtils;
@@ -194,6 +197,8 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     private TextView mFilterStatusText;
     /** 当前激活的关键词检索词 */
     private String mActiveKeywordQuery = "";
+    /** 当前激活的标签筛选条件 */
+    private String mActiveTagFilter = "";
     /** 当前列表排序方式 */
     private NoteSearchFilter.SortOrder mSortOrder = NoteSearchFilter.SortOrder.MODIFIED_DESC;
 
@@ -326,6 +331,7 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
 
     private void clearActiveFilters() {
         mActiveKeywordQuery = "";
+        mActiveTagFilter = "";
         updateFilterBanner();
         startAsyncNotesListQuery();
     }
@@ -335,14 +341,21 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             return;
         }
         boolean hasQuery = !TextUtils.isEmpty(mActiveKeywordQuery);
+        boolean hasTag = !TextUtils.isEmpty(mActiveTagFilter);
         boolean isCreatedSort = mSortOrder == NoteSearchFilter.SortOrder.CREATED_DESC;
-        if (!hasQuery && !isCreatedSort) {
+        if (!hasQuery && !hasTag && !isCreatedSort) {
             mFilterBanner.setVisibility(View.GONE);
             return;
         }
         StringBuilder sb = new StringBuilder();
         if (hasQuery) {
             sb.append("搜索: \"").append(mActiveKeywordQuery).append('"');
+        }
+        if (hasTag) {
+            if (sb.length() > 0) {
+                sb.append(" · ");
+            }
+            sb.append("标签: ").append(mActiveTagFilter);
         }
         if (isCreatedSort) {
             if (sb.length() > 0) {
@@ -546,15 +559,21 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
         args.add(String.valueOf(mCurrentFolderId));
 
         String selection = baseSelection;
-        if (!TextUtils.isEmpty(mActiveKeywordQuery)) {
-            String[] tokens = mActiveKeywordQuery.trim().split("\\s+");
+        if (!TextUtils.isEmpty(mActiveKeywordQuery) || !TextUtils.isEmpty(mActiveTagFilter)) {
             StringBuilder kwBuilder = new StringBuilder();
             kwBuilder.append("(").append(baseSelection).append(")");
-            for (String token : tokens) {
-                if (!token.isEmpty()) {
-                    kwBuilder.append(" AND ").append(NoteColumns.SNIPPET).append(" LIKE ?");
-                    args.add("%" + token + "%");
+            if (!TextUtils.isEmpty(mActiveKeywordQuery)) {
+                String[] tokens = mActiveKeywordQuery.trim().split("\\s+");
+                for (String token : tokens) {
+                    if (!token.isEmpty()) {
+                        kwBuilder.append(" AND ").append(NoteColumns.SNIPPET).append(" LIKE ?");
+                        args.add("%" + token + "%");
+                    }
                 }
+            }
+            if (!TextUtils.isEmpty(mActiveTagFilter)) {
+                kwBuilder.append(" AND ").append(NoteColumns.SNIPPET).append(" LIKE ?");
+                args.add("%" + mActiveTagFilter + "%");
             }
             selection = kwBuilder.toString();
         }
@@ -703,14 +722,43 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     }
 
     /**
-     * 打开指定便签进入编辑页。
+     * 打开指定便签进入编辑页；若该便签已开启隐私锁，则先弹窗校验 PIN 码。
      *
      * @param data 被点击的便签数据项
      */
-    private void openNode(NoteItemData data) {
+    private void openNode(final NoteItemData data) {
+        if (NoteLockStore.isNoteLocked(this, data.getId())) {
+            final EditText etPin = new EditText(this);
+            etPin.setHint("请输入 4-6 位隐私锁 PIN 码");
+            etPin.setInputType(InputType.TYPE_CLASS_NUMBER
+                    | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+            etPin.setSingleLine(true);
+
+            new AlertDialog.Builder(this)
+                    .setTitle("隐私便签已锁定")
+                    .setView(etPin)
+                    .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface dialog, int which) {
+                            String input = etPin.getText().toString().trim();
+                            if (NoteLockStore.verifyPin(NotesListActivity.this, input)) {
+                                launchNoteEditor(data.getId());
+                            } else {
+                                Toast.makeText(NotesListActivity.this, "PIN 码错误",
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                        }
+                    })
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show();
+            return;
+        }
+        launchNoteEditor(data.getId());
+    }
+
+    private void launchNoteEditor(long noteId) {
         Intent intent = new Intent(this, NoteEditActivity.class);
         intent.setAction(Intent.ACTION_VIEW);
-        intent.putExtra(Intent.EXTRA_UID, data.getId());
+        intent.putExtra(Intent.EXTRA_UID, noteId);
         this.startActivityForResult(intent, REQUEST_CODE_OPEN_NODE);
     }
 
@@ -1016,8 +1064,55 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
             toggleSortOrder();
         } else if (id == R.id.menu_export_md) {
             exportAllNotesToMarkdown();
+        } else if (id == R.id.menu_filter_tag) {
+            showTagFilterDialog();
         }
         return true;
+    }
+
+    /**
+     * 汇总全部便签中的 {@code #标签} 并弹出按标签筛选对话框。
+     */
+    private void showTagFilterDialog() {
+        List<String> snippets = new ArrayList<String>();
+        Cursor c = mContentResolver.query(
+                Notes.CONTENT_NOTE_URI,
+                new String[] { NoteColumns.SNIPPET },
+                NoteColumns.TYPE + "=? AND " + NoteColumns.PARENT_ID + "<>?",
+                new String[] { String.valueOf(Notes.TYPE_NOTE), String.valueOf(Notes.ID_TRASH_FOLER) },
+                null);
+        if (c != null) {
+            try {
+                while (c.moveToNext()) {
+                    snippets.add(c.getString(0));
+                }
+            } finally {
+                c.close();
+            }
+        }
+
+        final List<String> allTags = NoteTagManager.collectAllUniqueTags(snippets);
+        if (allTags.isEmpty()) {
+            Toast.makeText(this, "暂无 #标签，可在编辑页使用“标签管理”添加", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        String[] items = new String[allTags.size() + 1];
+        items[0] = "全部标签（清除筛选）";
+        for (int i = 0; i < allTags.size(); i++) {
+            items[i + 1] = allTags.get(i);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.menu_filter_tag)
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        mActiveTagFilter = which == 0 ? "" : allTags.get(which - 1);
+                        updateFilterBanner();
+                        startAsyncNotesListQuery();
+                    }
+                })
+                .show();
     }
 
     /**

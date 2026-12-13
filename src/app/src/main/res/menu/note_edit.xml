@@ -57,4 +57,12 @@
     <item
         android:id="@+id/menu_export_md"
         android:title="@string/menu_export_md" />
+
+    <item
+        android:id="@+id/menu_manage_tags"
+        android:title="@string/menu_manage_tags" />
+
+    <item
+        android:id="@+id/menu_toggle_lock"
+        android:title="@string/menu_lock_note" />
 </menu>
