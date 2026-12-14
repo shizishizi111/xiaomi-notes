@@ -211,6 +211,7 @@ public class NotesListActivity extends Activity implements OnClickListener, OnIt
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.note_list);
+        WindowInsetsHelper.applySystemBarInsets(this);
         initResources();
 
         /**

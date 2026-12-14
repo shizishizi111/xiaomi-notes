@@ -118,6 +118,7 @@ public class NotesPreferenceActivity extends PreferenceActivity {
         View header = LayoutInflater.from(this).inflate(R.layout.settings_header, null);
         getListView().addHeaderView(header, null, true);
         initAiConfigPreference();
+        WindowInsetsHelper.applySystemBarInsets(this);
     }
 
     /**

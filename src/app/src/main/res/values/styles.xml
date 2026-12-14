@@ -58,12 +58,14 @@
         <item name="android:textColor">@color/secondary_text_dark</item>
     </style>
 
-    <style name="NoteTheme" parent="@android:style/Theme.Holo.Light">
+    <style name="NoteTheme" parent="@android:style/Theme.Material.Light.DarkActionBar">
         <item name="android:actionBarStyle">@style/NoteActionBarStyle</item>
+        <item name="android:colorPrimary">#FF6D4C41</item>
+        <item name="android:colorPrimaryDark">#FF5D4037</item>
+        <item name="android:colorAccent">#FF8D6E63</item>
     </style>
 
-    <style name="NoteActionBarStyle" parent="@android:style/Widget.Holo.Light.ActionBar.Solid">
-        <item name="android:displayOptions" />
-        <item name="android:visibility">gone</item>
+    <style name="NoteActionBarStyle" parent="@android:style/Widget.Material.Light.ActionBar.Solid">
+        <item name="android:background">#FF6D4C41</item>
     </style>
 </resources>

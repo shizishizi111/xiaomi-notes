@@ -52,17 +52,21 @@
 
     <item
         android:id="@+id/menu_ai_assistant"
+        android:showAsAction="always"
         android:title="@string/menu_ai_assistant" />
 
     <item
         android:id="@+id/menu_export_md"
+        android:showAsAction="never"
         android:title="@string/menu_export_md" />
 
     <item
         android:id="@+id/menu_manage_tags"
+        android:showAsAction="never"
         android:title="@string/menu_manage_tags" />
 
     <item
         android:id="@+id/menu_toggle_lock"
+        android:showAsAction="never"
         android:title="@string/menu_lock_note" />
 </menu>
