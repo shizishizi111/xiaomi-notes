@@ -1,0 +1,13 @@
+# Gradle / Android Studio build outputs
+src/.gradle/
+src/build/
+src/app/build/
+src/local.properties
+src/.idea/
+*.iml
+*.apk
+*.aab
+*.ap_
+*.dex
+.DS_Store
+Thumbs.db
